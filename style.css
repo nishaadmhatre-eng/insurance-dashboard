@@ -237,3 +237,40 @@ h1,h2,h3,h4{ font-weight:400 !important; letter-spacing:-.01em; }
   .st-key-analytics [data-testid="stHorizontalBlock"]:has(.kpi){ flex-wrap:wrap !important; }
   .st-key-analytics [data-testid="stHorizontalBlock"]:has(.kpi) > [data-testid="stColumn"]{ flex:0 0 calc(50% - 12px) !important; min-width:calc(50% - 12px) !important; }
 }
+
+/* ======== theme-independent dark look (works even if config.toml theme is not applied) ======== */
+:root{ color-scheme:dark; }
+.stApp, [data-testid="stSidebar"], [data-testid="stMain"]{ color:var(--text); }
+.logo, .pill-top, .sel-count, .block-label + *, .promo h4{ color:var(--text); }
+.stApp [data-testid="stWidgetLabel"] p, .stApp [data-testid="stWidgetLabel"] span{ color:#B9B9B9 !important; font-size:12px; }
+.stApp [data-testid="stCaptionContainer"], .stApp [data-testid="stCaptionContainer"] p{ color:var(--muted) !important; }
+.stApp [data-testid="stWidgetLabel"] [data-testid="stTooltipIcon"] svg{ color:#777; }
+/* dropdowns / multiselects */
+[data-testid="stSelectbox"] [role="group"][data-rac], [data-testid="stMultiSelect"] [role="group"][data-rac]{
+  background:#111 !important; border:1px solid rgba(255,255,255,.09) !important; border-radius:12px !important; color:var(--text) !important; }
+[data-testid="stSelectbox"] [role="group"][data-rac]:hover, [data-testid="stMultiSelect"] [role="group"][data-rac]:hover{ border-color:rgba(255,122,61,.55) !important; }
+[data-testid="stSelectbox"] input, [data-testid="stMultiSelect"] input{ color:var(--text) !important; -webkit-text-fill-color:var(--text) !important; background:transparent !important; }
+[data-testid="stSelectbox"] input::placeholder, [data-testid="stMultiSelect"] input::placeholder{ color:#8C8C8C !important; -webkit-text-fill-color:#8C8C8C !important; }
+[data-testid="stSelectbox"] svg, [data-testid="stMultiSelect"] svg{ color:#B9B9B9; fill:currentColor; }
+/* number input */
+[data-testid="stNumberInputContainer"]{ background:#111 !important; border:1px solid rgba(255,255,255,.09) !important; border-radius:12px !important; overflow:hidden; }
+[data-testid="stNumberInputContainer"] input{ background:transparent !important; color:var(--text) !important; -webkit-text-fill-color:var(--text) !important; }
+[data-testid="stNumberInputStepUp"], [data-testid="stNumberInputStepDown"]{ background:#1b1b1b !important; color:#ddd !important; }
+/* open dropdown lists */
+[data-baseweb="popover"], [role="listbox"], [data-testid="stSelectboxVirtualDropdown"], [data-testid="stSelectboxVirtualDropdown"] ul{ background:#121212 !important; color:var(--text) !important; }
+[role="option"], [role="option"] *{ color:var(--text) !important; background-color:transparent; }
+[role="option"][data-focused="true"], [role="option"]:hover{ background-color:rgba(255,122,61,.16) !important; }
+/* sliders: orange thumbs + track */
+[data-testid="stSlider"] [role="group"] > div > div[style*="position: absolute"]{ background:var(--accent) !important; box-shadow:0 0 12px rgba(255,74,26,.7); }
+[data-testid="stSlider"] [role="group"] > div > div:first-child{ filter:hue-rotate(21deg) saturate(2) brightness(1.3); }
+[data-testid="stSlider"] [data-testid="stSliderThumbValue"] p, [data-testid="stSlider"] [data-testid="stSliderThumbValue"]{ color:var(--r1) !important; }
+[data-testid="stSlider"] [data-testid="stSliderTickBar"] p{ color:#8C8C8C !important; }
+/* expander + model-input table */
+[data-testid="stExpander"] summary, [data-testid="stExpander"] summary *{ color:#cfcfcf !important; }
+[data-testid="stExpander"] details{ background:#101010 !important; border-color:transparent !important; }
+table.mi{ width:100%; border-collapse:collapse; font-size:12.5px; }
+table.mi td{ padding:5px 4px; border-bottom:1px solid var(--line); color:#d6d6d6; }
+table.mi td:last-child{ text-align:right; color:#fff; font-variant-numeric:tabular-nums; }
+[data-testid="stExpander"] summary, [data-testid="stExpander"] summary:hover, [data-testid="stExpander"] summary:focus, [data-testid="stExpander"] details[open] > summary{ background:#101010 !important; }
+table.mi, table.mi tr, table.mi td{ background:transparent !important; border-left:0 !important; border-right:0 !important; border-top:0 !important; }
+table.mi td{ border-bottom:1px solid var(--line) !important; }

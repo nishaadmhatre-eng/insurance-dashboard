@@ -673,8 +673,8 @@ def tab_predict():
             + (f'<div class="soft-warn">{warns}<div>The estimate is less reliable outside the training range.</div></div>' if warns else "")
             + "</div>", unsafe_allow_html=True)
         with st.expander("See model input"):
-            X = last["X"].T.rename(columns={0: "value"})
-            st.dataframe(X, width="stretch")
+            rows = "".join(f"<tr><td>{esc(name)}</td><td>{val:g}</td></tr>" for name, val in last["X"].iloc[0].items())
+            st.markdown(f'<table class="mi">{rows}</table>', unsafe_allow_html=True)
             st.caption("The 17 values sent to the model.")
 
 
