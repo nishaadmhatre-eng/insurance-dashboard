@@ -1,0 +1,706 @@
+"""Vehicle-insurance cross-sell dashboard (Streamlit + Plotly) with a live prediction panel."""
+from __future__ import annotations
+
+import html
+import math
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from plotly.colors import sample_colorscale
+from plotly.subplots import make_subplots
+
+import predictor as P
+
+HERE = Path(__file__).resolve().parent
+st.set_page_config(page_title="Cross-Sell Insights", page_icon="🔶", layout="wide", initial_sidebar_state="expanded")
+
+NAV = ["Overview", "Customer Insights", "Channels & Regions", "Predict Purchase"]
+AGE_LABELS = ["25 & under", "26–35", "36–45", "46–55", "56–65", "66+"]
+PREM_LABELS = ["At floor (2.6k)", "2.6–25k", "25–35k", "35–45k", "45–60k", "60k+"]
+STOPS = ["#6B2208", "#C44D0A", "#FF4A1A", "#FF7A3D", "#FFB38A"]  # dark -> light (higher = brighter)
+GREY = "#4A4A4A"
+MIN_N = 100
+VAGE_WORDS = {"< 1 Year": "cars under 1 year", "1-2 Year": "cars 1–2 years old", "> 2 Years": "cars older than 2 years"}
+
+# ------------------------------------------------------------------ theme
+st.markdown(f"<style>{(HERE / 'style.css').read_text()}</style>", unsafe_allow_html=True)
+
+
+# ------------------------------------------------------------------ data
+@st.cache_data(show_spinner="Loading customers…")
+def load_data() -> pd.DataFrame:
+    df = pd.read_csv(HERE / "train.csv").drop(columns=["id"])
+    df["Age_Band"] = pd.cut(df["Age"], [0, 25, 35, 45, 55, 65, 200], labels=AGE_LABELS)
+    df["Prem_Band"] = pd.cut(df["Annual_Premium"], [0, 2630, 25000, 35000, 45000, 60000, 1e12], labels=PREM_LABELS)
+    df["Gender"] = df["Gender"].astype("category")
+    df["Vehicle_Damage"] = df["Vehicle_Damage"].astype("category")
+    df["Vehicle_Age"] = pd.Categorical(df["Vehicle_Age"], categories=P.VEHICLE_AGES, ordered=True)
+    return df
+
+
+@st.cache_resource(show_spinner="Loading model…")
+def get_bundle():
+    return P.load_bundle()
+
+
+def overall(df: pd.DataFrame) -> dict:
+    """Unfiltered reference numbers (cached with the frame via session)."""
+    return kpi_stats(df)
+
+
+def kpi_stats(d: pd.DataFrame) -> dict:
+    n = len(d)
+    buyers = d[d["Response"] == 1]
+    hot = d[(d["Vehicle_Damage"] == "Yes") & (d["Previously_Insured"] == 0)]
+    va = d.groupby("Vehicle_Age", observed=True)["Response"].agg(["size", "mean"])
+    va = va[va["size"] >= MIN_N]
+    ch = d.groupby("Policy_Sales_Channel")["Response"].agg(["size", "mean"])
+    ch = ch[ch["size"] >= 500]
+    return dict(
+        n=n, buyers=len(buyers), rate=(len(buyers) / n if n else np.nan),
+        age=buyers["Age"].mean() if len(buyers) else np.nan,
+        prem=buyers["Annual_Premium"].mean() if len(buyers) else np.nan,
+        hot_rate=hot["Response"].mean() if len(hot) else np.nan, hot_n=len(hot),
+        va_best=(va["mean"].idxmax() if len(va) else None), va_rate=(va["mean"].max() if len(va) else np.nan),
+        ch_best=(ch["mean"].idxmax() if len(ch) else None), ch_rate=(ch["mean"].max() if len(ch) else np.nan),
+        va_all=va["mean"].to_dict(), ch_all=ch["mean"].to_dict(),
+    )
+
+
+@st.cache_data(show_spinner=False)
+def baseline() -> dict:
+    return kpi_stats(load_data())
+
+
+df_all = load_data()
+BASE = baseline()
+TOTAL = len(df_all)
+
+# ------------------------------------------------------------------ session / filters
+YES_NO = {1: "Yes", 0: "No"}
+FILTER_DEFAULTS = dict(
+    f_gender=["Female", "Male"], f_age=(20, 85), f_vage=P.VEHICLE_AGES, f_dmg=["Yes", "No"], f_prev=[0, 1],
+    f_prem=(int(df_all["Annual_Premium"].min()), int(df_all["Annual_Premium"].max())), f_region=[], f_channel=[],
+)
+for _k, _v in FILTER_DEFAULTS.items():
+    st.session_state.setdefault(_k, _v)
+st.session_state.setdefault("nav", NAV[0])
+
+
+def reset_filters():
+    for k, v in FILTER_DEFAULTS.items():
+        st.session_state[k] = v
+
+
+def goto_predict():
+    st.session_state["nav"] = "Predict Purchase"
+
+
+# ------------------------------------------------------------------ svg icons
+def svg(path: str, size=16, stroke="currentColor", fill="none", sw=1.8):
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="{fill}" stroke="{stroke}" stroke-width="{sw}" '
+            f'stroke-linecap="round" stroke-linejoin="round">{path}</svg>')
+
+
+I_TREND = svg('<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>')
+I_ARROW = svg('<path d="M7 17L17 7"/><path d="M8 7h9v9"/>', 15, "#fff", sw=2.2)
+I_USERS = svg('<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.5a3 3 0 010 5.5M18 14.5c2 .7 3.5 2.6 3.5 5.5"/>')
+I_FLAME = svg('<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 01-10 0c0-2 1-3.2 2-4 .2 1.5 1 2.3 2 2.5C10.5 8 11 5.5 12 3z"/>')
+I_CAR = svg('<path d="M5 16l1.5-5A2 2 0 018.4 9.5h7.2A2 2 0 0117.5 11L19 16"/><rect x="3" y="16" width="18" height="3.5" rx="1.5"/><circle cx="7.5" cy="17.7" r=".6"/><circle cx="16.5" cy="17.7" r=".6"/>')
+I_SIGNAL = svg('<path d="M4 18v-2M9 18v-6M14 18v-9M19 18V5"/>')
+I_FILTER = svg('<path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/>', 14)
+I_PEOPLE = svg('<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>', 14)
+I_POLICY = svg('<path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/>', 14)
+I_LOGO = svg("<path d='M4 19l6-12 4 7 2-3 4 8z'/>", 15, "#fff", "#fff", 1.2)
+I_GEM = svg('<path d="M6 4h12l4 6-10 11L2 10z"/><path d="M2 10h20M9 4l3 6 3-6M12 21L9 10M12 21l3-11"/>', 26, "#FF7A3D")
+
+
+# ------------------------------------------------------------------ small html helpers
+def esc(x) -> str:
+    return html.escape(str(x))
+
+
+def delta_pill(val: float, unit: str, digits=1, flat_eps=0.05, abs_text: str | None = None) -> str:
+    if val is None or (isinstance(val, float) and math.isnan(val)):
+        return '<span class="pill flat">n/a</span>'
+    cls = "up" if val > flat_eps else ("dn" if val < -flat_eps else "flat")
+    arrow = "▲" if cls == "up" else ("▼" if cls == "dn" else "•")
+    txt = abs_text if abs_text else f"{val:+.{digits}f} {unit}"
+    return f'<span class="pill {cls}">{arrow} {txt}</span>'
+
+
+def kpi_card(icon: str, value: str, caption: str, pill: str, small: str = "", tip: str = "") -> str:
+    sub = esc(small) if small else "&nbsp;"
+    tt = f' title="{esc(tip)}"' if tip else ""
+    return (f'<div class="kpi"><div class="kpi-top"><span class="chip">{icon}</span><span class="go">{I_ARROW}</span></div>'
+            f'<div class="kpi-mid"><div class="kpi-val">{value}</div><div class="kpi-sub">{sub}</div></div>'
+            f'<div class="kpi-bot"><span class="kpi-cap"{tt}>{caption}</span>{pill}</div></div>')
+
+
+def mini_item(label: str, value: str, delta_html: str) -> str:
+    return f'<div class="m"><span class="l">{label}</span><b>{value}</b>{delta_html}</div>'
+
+
+def mini_delta(val: float, text: str) -> str:
+    cls = "up" if val > 0.0005 else ("dn" if val < -0.0005 else "flat")
+    return f'<span class="d {cls}">{text}</span>'
+
+
+def card_head(title: str, sub: str = "") -> None:
+    st.markdown(f'<div class="card-title">{esc(title)}</div>' + (f'<div class="card-sub">{esc(sub)}</div>' if sub else ""),
+                unsafe_allow_html=True)
+
+
+def takeaway(text_html: str) -> None:
+    st.markdown(f'<div class="takeaway">{text_html}</div>', unsafe_allow_html=True)
+
+
+def pct(x: float, d=1) -> str:
+    return "–" if x is None or (isinstance(x, float) and math.isnan(x)) else f"{x * 100:.{d}f}%"
+
+
+def ramp(vals, floor=0.3):
+    vals = np.asarray(vals, dtype=float)
+    m = np.nanmax(vals) if len(vals) and np.nanmax(vals) > 0 else 1.0
+    t = np.clip(floor + (1 - floor) * vals / m, 0, 1)
+    return sample_colorscale(STOPS, list(t))
+
+
+# ------------------------------------------------------------------ plotly helpers
+def base_layout(fig: go.Figure, h=300, l=8, r=8, t=8, b=8) -> go.Figure:
+    fig.update_layout(
+        height=h, margin=dict(l=l, r=r, t=t, b=b), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="Inter, sans-serif", size=11, color="#8C8C8C"), showlegend=False,
+        hoverlabel=dict(bgcolor="#151515", bordercolor="#FF4A1A", font=dict(family="Inter, sans-serif", size=12, color="#F5F5F5")),
+        bargap=0.38, barmode="overlay",
+    )
+    fig.update_xaxes(showgrid=False, zeroline=False, linecolor="rgba(255,255,255,.08)", tickfont=dict(size=11, color="#8C8C8C"))
+    fig.update_yaxes(gridcolor="rgba(255,255,255,.06)", zeroline=False, tickfont=dict(size=11, color="#8C8C8C"))
+    return fig
+
+
+def agg_by(d: pd.DataFrame, col: str) -> pd.DataFrame:
+    g = d.groupby(col, observed=True)["Response"].agg(n="size", buyers="sum")
+    g["rate"] = g["buyers"] / g["n"]
+    return g[g["n"] > 0]
+
+
+HOVER = "<b>%{customdata[2]}</b><br>Customers: %{customdata[0]:,}<br>Buyers: %{customdata[1]:,}<br>Response rate: %{customdata[3]}<extra></extra>"
+
+
+def _custom(g: pd.DataFrame, names):
+    return np.column_stack([g["n"], g["buyers"], names, [f"{r * 100:.1f}%" for r in g["rate"]]])
+
+
+def vbars(g: pd.DataFrame, base_rate: float, h=290, line_n=False) -> go.Figure:
+    names = [str(i) for i in g.index]
+    rate = g["rate"].to_numpy() * 100
+    low = (g["n"] < MIN_N).to_numpy()
+    cols = [GREY if lw else c for lw, c in zip(low, ramp(rate))]
+    text = [f"{r:.1f}%<br><span style='font-size:10px;color:#8C8C8C'>{n:,}</span>" + ("<br>⚠ few customers" if lw else "")
+            for r, n, lw in zip(rate, g["n"], low)]
+    if line_n:
+        fig = make_subplots(specs=[[{"secondary_y": True}]])
+    else:
+        fig = go.Figure()
+    cd = _custom(g, names)
+    glow = go.Bar(x=names, y=rate, marker=dict(color=cols, opacity=0.16, cornerradius=14), width=0.86, hoverinfo="skip")
+    main = go.Bar(x=names, y=rate, width=0.56, marker=dict(color=cols, cornerradius=10, line=dict(width=0)), text=text, textposition="outside",
+                  textfont=dict(color="#F5F5F5", size=12), customdata=cd, hovertemplate=HOVER, cliponaxis=False)
+    if line_n:
+        fig.add_trace(glow, secondary_y=False)
+        fig.add_trace(main, secondary_y=False)
+        fig.add_trace(go.Scatter(x=names, y=g["n"], mode="lines+markers", line=dict(color="rgba(255,179,138,.35)", width=2, dash="dot", shape="spline"),
+                                 marker=dict(size=5, color="rgba(255,179,138,.5)"), customdata=cd,
+                                 hovertemplate="<b>%{customdata[2]}</b><br>Customers: %{y:,}<extra></extra>"), secondary_y=True)
+        fig.update_yaxes(visible=False, secondary_y=True, range=[0, float(g["n"].max()) * 1.9])
+    else:
+        fig.add_trace(glow)
+        fig.add_trace(main)
+    base_layout(fig, h=h, t=36)
+    fig.update_yaxes(range=[0, max(float(rate.max()) * 1.12, base_rate * 100 * 1.15)], ticksuffix="%", secondary_y=False if line_n else None)
+    fig.add_hline(y=base_rate * 100, line=dict(color="rgba(255,255,255,.35)", width=1, dash="dash"))
+    return fig
+
+
+def hbars(g: pd.DataFrame, prefix: str, base_rate: float, h=420) -> go.Figure:
+    g = g.copy()
+    names = [f"{prefix} {int(i)}" for i in g.index]
+    rate = g["rate"].to_numpy() * 100
+    low = (g["n"] < MIN_N).to_numpy()
+    cols = [GREY if lw else c for lw, c in zip(low, ramp(rate))]
+    text = [f"{r:.1f}%  ·  {n:,} customers" + ("  ⚠" if lw else "") for r, n, lw in zip(rate, g["n"], low)]
+    cd = _custom(g, names)
+    fig = go.Figure()
+    fig.add_trace(go.Bar(y=names, x=rate, orientation="h", marker=dict(color=cols, opacity=0.16, cornerradius=14), width=0.84, hoverinfo="skip"))
+    fig.add_trace(go.Bar(y=names, x=rate, orientation="h", width=0.52, marker=dict(color=cols, cornerradius=8), text=text, textposition="outside",
+                         textfont=dict(color="#F5F5F5", size=11.5), customdata=cd, hovertemplate=HOVER, cliponaxis=False))
+    base_layout(fig, h=h, l=4, r=10, t=6)
+    fig.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(size=12, color="#CFCFCF"))
+    fig.update_xaxes(range=[0, max(float(rate.max()) * 1.75, 10)], ticksuffix="%", gridcolor="rgba(255,255,255,.06)", showgrid=True)
+    fig.add_vline(x=base_rate * 100, line=dict(color="rgba(255,255,255,.35)", width=1, dash="dash"))
+    return fig
+
+
+def show(fig: go.Figure, key: str):
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key=key)
+
+
+# ------------------------------------------------------------------ SVG visuals
+def gauge_svg(rate: float, base: float) -> str:
+    N, cx, cy, r1, r2 = 30, 150, 150, 92, 126
+    scale = 0.5 if rate <= 0.5 else 1.0
+    filled = int(round(min(rate / scale, 1) * N))
+    if rate > 0:
+        filled = max(filled, 1)
+    cols = sample_colorscale(STOPS[1:4], [i / (N - 1) for i in range(N)])
+    seg = []
+    for i in range(N):
+        a = math.pi * (1 - i / (N - 1))
+        x1, y1, x2, y2 = cx + r1 * math.cos(a), cy - r1 * math.sin(a), cx + r2 * math.cos(a), cy - r2 * math.sin(a)
+        on = i < filled
+        seg.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{cols[i] if on else "#262626"}" '
+                   f'stroke-width="8" stroke-linecap="round"' + (' filter="url(#gl)"' if on else "") + "/>")
+    ba = math.pi * (1 - min(base / scale, 1))
+    bx1, by1, bx2, by2 = cx + 132 * math.cos(ba), cy - 132 * math.sin(ba), cx + 142 * math.cos(ba), cy - 142 * math.sin(ba)
+    lx, ly = cx + 150 * math.cos(ba), cy - 150 * math.sin(ba)
+    anchor = "end" if math.cos(ba) < -0.2 else ("start" if math.cos(ba) > 0.2 else "middle")
+    return (f'<svg viewBox="-30 -6 360 200" xmlns="http://www.w3.org/2000/svg"><defs><filter id="gl" x="-50%" y="-50%" width="200%" height="200%">'
+            f'<feGaussianBlur stdDeviation="2.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>'
+            + "".join(seg)
+            + f'<line x1="{bx1:.1f}" y1="{by1:.1f}" x2="{bx2:.1f}" y2="{by2:.1f}" stroke="#F5F5F5" stroke-width="2" stroke-linecap="round"/>'
+            f'<text x="{lx:.1f}" y="{ly:.1f}" fill="#8C8C8C" font-size="10" text-anchor="{anchor}">avg {base * 100:.1f}%</text>'
+            f'<text x="{cx}" y="{cy - 6}" fill="#F5F5F5" font-size="38" font-weight="300" text-anchor="middle">{rate * 100:.1f}%</text>'
+            f'<text x="{cx}" y="{cy + 14}" fill="#8C8C8C" font-size="11" text-anchor="middle">response rate (selected)</text>'
+            f'<text x="{cx - r2 + 4}" y="{cy + 30}" fill="#6a6a6a" font-size="10" text-anchor="middle">0%</text>'
+            f'<text x="{cx + r2 - 4}" y="{cy + 30}" fill="#6a6a6a" font-size="10" text-anchor="middle">{int(scale * 100)}%</text></svg>')
+
+
+def dial_svg(p: float) -> str:
+    S, cx, cy = 0.60, 200, 200
+    frac = min(max(p / S, 0), 1)
+    A0, SW = -135.0, 270.0
+
+    def pt(frac_, r):
+        th = math.radians(A0 + SW * frac_)
+        return cx + r * math.sin(th), cy - r * math.cos(th)
+
+    out = ['<svg viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg"><defs>'
+           '<filter id="dg" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="4" result="b"/>'
+           '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>'
+           '<linearGradient id="pg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#C44D0A"/><stop offset="1" stop-color="#FF7A3D"/></linearGradient>'
+           '<radialGradient id="bgp" cx="50%" cy="50%" r="50%"><stop offset="60%" stop-color="rgba(255,74,26,0)"/><stop offset="100%" stop-color="rgba(255,74,26,.10)"/></radialGradient></defs>'
+           f'<circle cx="{cx}" cy="{cy}" r="178" fill="url(#bgp)"/>']
+    steps = 120  # 0.5% each
+    for i in range(steps + 1):
+        f = i / steps
+        major, mid = i % 20 == 0, i % 10 == 0
+        r_out, r_in = 172, (150 if major else 160 if mid else 165)
+        x1, y1 = pt(f, r_in)
+        x2, y2 = pt(f, r_out)
+        lit = f <= frac + 1e-9
+        col = "#FF7A3D" if lit and (major or mid) else ("#B2461B" if lit else ("#8a8a8a" if major else "#3a3a3a"))
+        out.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{col}" stroke-width="{2 if major else 1.2}" stroke-linecap="round"/>')
+    for k in range(0, 7):
+        f = k / 6
+        x, y = pt(f, 136)
+        out.append(f'<text x="{x:.1f}" y="{y + 3.5:.1f}" fill="#8C8C8C" font-size="10.5" text-anchor="middle">{k * 10}%</text>')
+    r = 118
+    sx, sy = pt(0, r)
+    ex, ey = pt(1, r)
+    out.append(f'<path d="M{sx:.1f} {sy:.1f} A{r} {r} 0 1 1 {ex:.1f} {ey:.1f}" fill="none" stroke="#1d1d1d" stroke-width="10" stroke-linecap="round"/>')
+    if frac > 0.002:
+        px, py = pt(frac, r)
+        large = 1 if SW * frac > 180 else 0
+        out.append(f'<path d="M{sx:.1f} {sy:.1f} A{r} {r} 0 {large} 1 {px:.1f} {py:.1f}" fill="none" stroke="url(#pg)" stroke-width="10" stroke-linecap="round" filter="url(#dg)"/>')
+        out.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="6.5" fill="#FF4A1A" stroke="#0B0B0C" stroke-width="2.5" filter="url(#dg)"/>')
+    # threshold = solid white tick, baseline = dashed peach tick
+    tx1, ty1 = pt(P.THRESHOLD / S, 100)
+    tx2, ty2 = pt(P.THRESHOLD / S, 130)
+    out.append(f'<line x1="{tx1:.1f}" y1="{ty1:.1f}" x2="{tx2:.1f}" y2="{ty2:.1f}" stroke="#F5F5F5" stroke-width="2.2" stroke-linecap="round"/>')
+    bx1, by1 = pt(P.BASE_RATE / S, 100)
+    bx2, by2 = pt(P.BASE_RATE / S, 130)
+    out.append(f'<line x1="{bx1:.1f}" y1="{by1:.1f}" x2="{bx2:.1f}" y2="{by2:.1f}" stroke="#FFB38A" stroke-width="1.6" stroke-dasharray="3 3"/>')
+    out.append(f'<text x="{cx}" y="{cy + 6}" fill="#F5F5F5" font-size="68" font-weight="300" text-anchor="middle" letter-spacing="-2">{p * 100:.1f}<tspan font-size="30" fill="#8C8C8C">%</tspan></text>')
+    out.append(f'<text x="{cx}" y="{cy + 34}" fill="#8C8C8C" font-size="13" text-anchor="middle">chance this customer buys</text>')
+    out.append(f'<text x="{cx}" y="{cy + 132}" fill="#555" font-size="10.5" text-anchor="middle">dial scale 0–60%{" · capped" if p > S else ""}</text>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+# ------------------------------------------------------------------ filters (sidebar)
+def sidebar_filters() -> pd.DataFrame:
+    with st.sidebar:
+        st.markdown(
+            f'<div class="logo"><span class="mark">{I_LOGO}</span>'
+            '<div>Cross-Sell Insights<small>Vehicle insurance</small></div></div>'
+            '<div class="pill-top"><i></i>Why customers say yes</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="sec"><span class="chip">{I_PEOPLE}</span>CUSTOMER FILTERS</div>', unsafe_allow_html=True)
+        st.multiselect("Gender", ["Female", "Male"], key="f_gender")
+        st.slider("Age range", 20, 85, key="f_age")
+        st.markdown(f'<div class="sec"><span class="chip">{I_CAR}</span>VEHICLE FILTERS</div>', unsafe_allow_html=True)
+        st.multiselect("Vehicle age", P.VEHICLE_AGES, key="f_vage")
+        st.multiselect("Vehicle damage", ["Yes", "No"], key="f_dmg")
+        st.markdown(f'<div class="sec"><span class="chip">{I_POLICY}</span>POLICY FILTERS</div>', unsafe_allow_html=True)
+        st.multiselect("Previously insured", [0, 1], format_func=lambda v: YES_NO[v], key="f_prev")
+        lo, hi = FILTER_DEFAULTS["f_prem"]
+        st.slider("Annual premium", lo, hi, key="f_prem", format="%d")
+        regions = sorted(df_all["Region_Code"].unique())
+        channels = sorted(df_all["Policy_Sales_Channel"].unique())
+        st.multiselect("Region (empty = all)", regions, format_func=lambda v: f"Region {int(v)}", key="f_region", placeholder="All regions")
+        st.multiselect("Sales channel (empty = all)", channels, format_func=lambda v: f"Channel {int(v)}", key="f_channel", placeholder="All channels")
+
+    s = st.session_state
+    m = df_all["Gender"].isin(s.f_gender).to_numpy().copy()
+    m &=df_all["Age"].between(*s.f_age).to_numpy()
+    m &= df_all["Vehicle_Age"].isin(s.f_vage).to_numpy()
+    m &= df_all["Vehicle_Damage"].isin(s.f_dmg).to_numpy()
+    m &= df_all["Previously_Insured"].isin(s.f_prev).to_numpy()
+    m &= df_all["Annual_Premium"].between(*s.f_prem).to_numpy()
+    if s.f_region:
+        m &= df_all["Region_Code"].isin(s.f_region).to_numpy()
+    if s.f_channel:
+        m &= df_all["Policy_Sales_Channel"].isin(s.f_channel).to_numpy()
+    d = df_all[m]
+
+    with st.sidebar:
+        share = len(d) / TOTAL * 100
+        share_txt = f"{share:.0f}%" if share >= 10 or share == 0 else f"{share:.1f}%"
+        st.markdown(f'<div class="sel-count"><b>{len(d):,}</b> customers selected ({share_txt})</div>', unsafe_allow_html=True)
+        if st.session_state["nav"] == "Predict Purchase":
+            st.markdown('<div class="foot">Filters apply to the analytics tabs, not to the predictor.</div>'
+                        '<style>[data-testid="stSidebar"] [data-testid="stSlider"],[data-testid="stSidebar"] [data-testid="stMultiSelect"]{opacity:.45}</style>', unsafe_allow_html=True)
+        st.button("Reset filters", on_click=reset_filters, width="stretch", key="reset")
+        with st.container(key="promo"):
+            st.markdown(f'<div class="promo"><div class="gem">{I_GEM}</div><h4>Model card</h4>'
+                        '<p>Calibrated XGBoost, ROC-AUC 0.855. Score any customer live.</p></div>', unsafe_allow_html=True)
+            st.button("Open predictor", on_click=goto_predict, width="stretch", key="promo_btn")
+    return d
+
+
+# ------------------------------------------------------------------ tabs
+def tab_overview(d: pd.DataFrame):
+    k = kpi_stats(d)
+    b = BASE
+    pr = lambda cur, ref: (cur - ref) * 100  # noqa: E731  percentage points
+    mini = (
+        mini_item("Customers in view", f"{k['n']:,}", mini_delta(0, f"{k['n'] / TOTAL * 100:.0f}% of all"))
+        + mini_item("Interested customers", f"{k['buyers']:,}", mini_delta(0, f"{k['buyers'] / b['buyers'] * 100:.0f}% of all"))
+        + mini_item("Avg age of interested", f"{k['age']:.1f} yrs", mini_delta(k['age'] - b['age'], f"{k['age'] - b['age']:+.1f} yrs"))
+        + mini_item("Avg premium of interested", f"{k['prem']:,.0f}", mini_delta(k['prem'] / b['prem'] - 1, f"{(k['prem'] / b['prem'] - 1) * 100:+.1f}%"))
+    )
+    st.markdown(f'<div class="minibar">{mini}</div>', unsafe_allow_html=True)
+
+    cols = st.columns(4, gap="small")
+    cards = [
+        kpi_card(I_TREND, pct(k["rate"], 2), "Response rate", delta_pill(pr(k["rate"], b["rate"]), "pp")),
+        kpi_card(I_FLAME, pct(k["hot_rate"]), "Hot segment", delta_pill(pr(k["hot_rate"], b["hot_rate"]), "pp"), small=f"{k['hot_n']:,} customers", tip="Vehicle damaged and not yet insured"),
+    ]
+    if k["va_best"] is not None:
+        cards.append(kpi_card(I_CAR, pct(k["va_rate"]), "Best vehicle age", delta_pill(pr(k["va_rate"], b["va_all"].get(k["va_best"], k["va_rate"])), "pp"), small=k["va_best"], tip="Vehicle-age group with the highest response rate (100+ customers)"))
+    else:
+        cards.append(kpi_card(I_CAR, "–", "Best vehicle age", delta_pill(float("nan"), ""), small="needs 100+ customers"))
+    if k["ch_best"] is not None:
+        cards.append(kpi_card(I_SIGNAL, pct(k["ch_rate"]), "Best sales channel", delta_pill(pr(k["ch_rate"], b["ch_all"].get(k["ch_best"], k["ch_rate"])), "pp"),
+                              small=f"Channel {int(k['ch_best'])}", tip="Among channels with 500+ customers"))
+    else:
+        cards.append(kpi_card(I_SIGNAL, "–", "Best sales channel", delta_pill(float("nan"), ""), small="needs 500+ customers"))
+    for c, h in zip(cols, cards):
+        c.markdown(h, unsafe_allow_html=True)
+    st.markdown('<div class="foot">Badges compare the selected customers with the full dataset. pp = percentage points.</div>', unsafe_allow_html=True)
+
+    c1, c2 = st.columns(2, gap="small")
+    with c1, st.container(key="card_sankey"):
+        card_head("Where do our buyers come from?", "Share of all interested customers, by customer type")
+        fig_src, src_text = buyer_sources(d)
+        if fig_src is None:
+            st.markdown('<div class="empty inline"><div style="font-size:34px">🔍</div><h3>No interested customers in this selection</h3>'
+                        '<p>Widen the filters in the sidebar, or press “Reset filters”.</p></div>', unsafe_allow_html=True)
+        else:
+            show(fig_src, "sources")
+            takeaway(src_text)
+    with c2, st.container(key="card_gauge"):
+        card_head("Overall response rate", "Share of selected customers who said yes")
+        st.markdown(f'<div class="gauge-wrap">{gauge_svg(k["rate"], b["rate"])}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="stat3"><div><b>{k["buyers"]:,}</b><span>interested</span></div><div><b>{k["n"] - k["buyers"]:,}</b><span>not interested</span></div>'
+                    f'<div><b>{b["rate"] * 100:.2f}%</b><span>all-customer average</span></div></div>', unsafe_allow_html=True)
+        diff = pr(k["rate"], b["rate"])
+        word = "above" if diff > 0.05 else ("below" if diff < -0.05 else "in line with")
+        takeaway(f"Selected customers respond <b>{abs(diff):.1f} pp {word}</b> the all-customer average." if word != "in line with" else "Selected customers respond <b>in line with</b> the all-customer average.")
+
+    c3, c4 = st.columns(2, gap="small")
+    with c3, st.container(key="card_vage"):
+        card_head("Older cars, more interest", f"Response rate by age of the vehicle. Dashed line = all customers ({BASE['rate'] * 100:.1f}%)")
+        g = agg_by(d, "Vehicle_Age")
+        show(vbars(g, b["rate"], h=300), "vage")
+        gg = g[g["n"] >= MIN_N]
+        if len(gg) >= 2:
+            hi, lo = gg["rate"].idxmax(), gg["rate"].idxmin()
+            ratio = gg.loc[hi, "rate"] / gg.loc[lo, "rate"] if gg.loc[lo, "rate"] > 0 else float("inf")
+            tail = f"<b>{ratio:.1f}x</b> more than" if np.isfinite(ratio) else "while there are no buyers among"
+            takeaway(f"{VAGE_WORDS[hi].capitalize()} respond {tail} {VAGE_WORDS[lo]}.")
+        else:
+            takeaway("Only one vehicle-age group (with 100+ customers) is in view.")
+    with c4, st.container(key="card_tiles"):
+        card_head("Insurance history × vehicle damage", "Response rate for each combination")
+        fig, best = tiles(d)
+        show(fig, "tiles")
+        takeaway(best)
+
+
+def buyer_sources(d: pd.DataFrame):
+    """Horizontal bars: each customer type's share of ALL interested customers (Response = 1)."""
+    total = int(d["Response"].sum())
+    if total == 0:
+        return None, ""
+    spec = [("Not insured yet + vehicle damaged", 0, "Yes", "not insured and had a damaged vehicle"),
+            ("Not insured yet + no damage", 0, "No", "not insured and had no vehicle damage"),
+            ("Already insured + vehicle damaged", 1, "Yes", "already insured and had a damaged vehicle"),
+            ("Already insured + no damage", 1, "No", "already insured and had no vehicle damage")]
+    rows = []
+    for name, pi, dm, desc in spec:
+        s = d[(d["Previously_Insured"] == pi) & (d["Vehicle_Damage"] == dm)]["Response"]
+        n, bu = len(s), int(s.sum())
+        rows.append(dict(name=name, desc=desc, n=n, buyers=bu, share=bu / total, rate=(bu / n if n else float("nan"))))
+    rows.sort(key=lambda r: -r["share"])
+    fmt = lambda x: f"{x * 100:.2f}%" if x < 0.01 else f"{x * 100:.1f}%"  # noqa: E731
+    share = [r["share"] * 100 for r in rows]
+    low = [0 < r["n"] < MIN_N for r in rows]
+    cols = ["#FF4A1A" if (i == 0 and not low[i]) else (GREY if low[i] else "#7A3A1A") for i in range(len(rows))]
+    ypos = list(range(len(rows)))
+    stats = [f"{fmt(r['share'])} | {r['buyers']:,} buyers | " + (f"{fmt(r['rate'])} respond" if r["n"] else "no customers") for r in rows]
+    cd = [[r["n"], r["buyers"], r["name"], fmt(r["rate"]) if r["n"] else "–", fmt(r["share"])] for r in rows]
+    hover = ("<b>%{customdata[2]}</b><br>Customers: %{customdata[0]:,}<br>Buyers: %{customdata[1]:,}"
+             "<br>Share of all buyers: %{customdata[4]}<br>Response rate: %{customdata[3]}<extra></extra>")
+    fig = go.Figure()
+    fig.add_trace(go.Bar(y=ypos, x=share, orientation="h", marker=dict(color=cols, opacity=0.16, cornerradius=14), width=0.36, hoverinfo="skip"))
+    fig.add_trace(go.Bar(y=ypos, x=share, orientation="h", width=0.2, marker=dict(color=cols, cornerradius=7), customdata=cd, hovertemplate=hover))
+    # name + numbers sit ABOVE each bar so they never clip, whatever the card width
+    ann = [dict(x=0, y=i - 0.2, xref="x", yref="y", xanchor="left", yanchor="bottom", showarrow=False, align="left",
+                text=f"<span style='color:#CFCFCF;font-size:12px'>{r['name']}{'  ⚠ few customers' if lw else ''}</span><br>"
+                     f"<span style='color:#F5F5F5;font-size:12px'><b>{stats[i]}</b></span>") for i, (r, lw) in enumerate(zip(rows, low))]
+    base_layout(fig, h=330, l=4, r=10, t=6, b=4)
+    fig.update_layout(annotations=ann)
+    fig.update_yaxes(range=[len(rows) - 0.45, -0.75], visible=False, showgrid=False)
+    fig.update_xaxes(range=[0, 100], visible=False, showgrid=False)
+    top = rows[0]
+    msg = f"<b>{fmt(top['share'])}</b> of buyers were {top['desc']}"
+    return fig, msg
+
+
+def tiles(d: pd.DataFrame):
+    rows = [(0, "Not insured yet"), (1, "Already insured")]
+    colsd = [("No", "No damage"), ("Yes", "Vehicle damaged")]
+    z, cd, ann = [], [], []
+    best = None
+    for ri, (pi, pl) in enumerate(rows):
+        zr, cr = [], []
+        for ci, (dm, dl) in enumerate(colsd):
+            s = d[(d["Previously_Insured"] == pi) & (d["Vehicle_Damage"] == dm)]["Response"]
+            n, bu = len(s), int(s.sum())
+            r = bu / n if n else np.nan
+            zr.append(np.nan if n < MIN_N else r * 100)
+            cr.append([n, bu, f"{pl} · {dl}", pct(r)])
+            if n >= MIN_N and (best is None or r > best[0]):
+                best = (r, n, pl, dl)
+            txt = "⚠ few customers" if 0 < n < MIN_N else ("no customers" if n == 0 else f"<b style='font-size:24px;font-weight:300'>{r * 100:.1f}%</b><br><span style='font-size:11px'>{n:,} customers</span>")
+            ann.append(dict(x=ci, y=ri, text=txt, showarrow=False, font=dict(color="#F5F5F5" if n >= MIN_N else "#8C8C8C", size=12)))
+        z.append(zr)
+        cd.append(cr)
+    zmax = np.nanmax(np.array(z, dtype=float)) if np.isfinite(np.array(z, dtype=float)).any() else 1
+    fig = go.Figure(go.Heatmap(z=z, x=[c[1] for c in colsd], y=[r[1] for r in rows], customdata=cd, xgap=8, ygap=8, zmin=0, zmax=max(zmax, 1),
+                               colorscale=[[0, "#1B1B1B"], [0.12, "#3a1708"], [0.5, "#C44D0A"], [1, "#FF4A1A"]], showscale=False,
+                               hovertemplate=HOVER.replace("%{customdata[2]}", "%{customdata[2]}")))
+    base_layout(fig, h=300, l=4, r=4, t=4, b=4)
+    fig.update_layout(annotations=ann)
+    fig.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(size=12, color="#CFCFCF"))
+    fig.update_xaxes(side="top", showgrid=False, tickfont=dict(size=12, color="#CFCFCF"))
+    if best:
+        msg = f"Best combination: <b>{best[2].lower()} + {best[3].lower()}</b> at <b>{best[0] * 100:.1f}%</b> ({best[1]:,} customers)."
+    else:
+        msg = "Not enough customers in view to compare combinations."
+    return fig, msg
+
+
+def tab_insights(d: pd.DataFrame):
+    b = BASE
+    c1, c2 = st.columns(2, gap="small")
+    with c1, st.container(key="card_age"):
+        card_head("Response rate by age", f"Bars: response rate. Faint dotted line: number of customers. Dashed line = all customers ({BASE['rate'] * 100:.1f}%)")
+        g = agg_by(d, "Age_Band")
+        show(vbars(g, b["rate"], h=320, line_n=True), "age")
+        gg = g[g["n"] >= MIN_N]
+        if len(gg) >= 2:
+            hi, lo = gg["rate"].idxmax(), gg["rate"].idxmin()
+            ratio = gg.loc[hi, "rate"] / gg.loc[lo, "rate"] if gg.loc[lo, "rate"] > 0 else float("inf")
+            takeaway(f"Ages <b>{hi}</b> respond best at <b>{gg.loc[hi, 'rate'] * 100:.1f}%</b>" + (f", {ratio:.1f}x the rate of ages {lo}." if np.isfinite(ratio) else f"; ages {lo} have no buyers."))
+        else:
+            takeaway("Only one age band (with 100+ customers) is in view.")
+    with c2, st.container(key="card_gender"):
+        card_head("Men vs women", f"Response rate by gender. Dashed line = all customers ({BASE['rate'] * 100:.1f}%)")
+        g = agg_by(d, "Gender")
+        show(vbars(g, b["rate"], h=320), "gender")
+        if {"Male", "Female"} <= set(g.index) and g.loc["Female", "rate"] > 0:
+            m_, f_ = g.loc["Male", "rate"], g.loc["Female", "rate"]
+            takeaway(f"Men respond <b>{m_ * 100:.1f}%</b> vs women <b>{f_ * 100:.1f}%</b> ({m_ / f_:.2f}x).")
+        else:
+            takeaway("Both genders must be in view to compare them.")
+    with st.container(key="card_prem"):
+        card_head("Response rate by annual premium", f"Premium bands (k = thousand). Dashed line = all customers ({BASE['rate'] * 100:.1f}%)")
+        g = agg_by(d, "Prem_Band")
+        show(vbars(g, b["rate"], h=300), "prem")
+        gg = g[g["n"] >= MIN_N]
+        if len(gg) >= 2:
+            spread = (gg["rate"].max() - gg["rate"].min()) * 100
+            verdict = "premium is a weak signal next to damage or prior insurance" if spread < 10 else "premium matters more than usual in this view"
+            takeaway(f"Rates range from <b>{gg['rate'].min() * 100:.1f}%</b> to <b>{gg['rate'].max() * 100:.1f}%</b> across bands ({spread:.1f} pp): {verdict}.")
+        else:
+            takeaway("Only one premium band (with 100+ customers) is in view.")
+
+
+def tab_channels(d: pd.DataFrame):
+    b = BASE
+    c1, c2 = st.columns(2, gap="small")
+    for col, key, prefix, ttl, sub in [
+        (c1, "Policy_Sales_Channel", "Channel", "Top 10 sales channels", f"Biggest channels by customers; bar = response rate. Dashed line = all customers ({BASE['rate'] * 100:.1f}%)"),
+        (c2, "Region_Code", "Region", "Top 10 regions", f"Biggest regions by customers; bar = response rate. Dashed line = all customers ({BASE['rate'] * 100:.1f}%)"),
+    ]:
+        with col, st.container(key=f"card_{prefix.lower()}"):
+            card_head(ttl, sub)
+            g = agg_by(d, key).sort_values("n", ascending=False).head(10)
+            show(hbars(g, prefix, b["rate"]), prefix.lower())
+            top, best = g.iloc[0], g["rate"].idxmax()
+            if best == g.index[0]:
+                takeaway(f"{prefix} <b>{int(best)}</b> is both the biggest and the best converter: <b>{top['rate'] * 100:.1f}%</b> of {int(top['n']):,} customers.")
+            else:
+                takeaway(f"{prefix} <b>{int(g.index[0])}</b> is the biggest ({int(top['n']):,} customers) but converts only <b>{top['rate'] * 100:.1f}%</b>; "
+                         f"{prefix.lower()} <b>{int(best)}</b> does best here at <b>{g.loc[best, 'rate'] * 100:.1f}%</b>.")
+    st.markdown('<div class="foot">Grey bars with ⚠ have fewer than 100 customers, so treat them with care.</div>', unsafe_allow_html=True)
+
+
+# ------------------------------------------------------------------ predictor
+def defaults_from_data() -> dict:
+    d = df_all
+    return dict(
+        p_gender=d["Gender"].mode()[0], p_age=int(d["Age"].median()), p_dl=int(d["Driving_License"].mode()[0]),
+        p_region=float(d["Region_Code"].mode()[0]), p_prev=int(d["Previously_Insured"].mode()[0]),
+        p_vage=str(d["Vehicle_Age"].mode()[0]), p_dmg=str(d["Vehicle_Damage"].mode()[0]),
+        p_prem=int(round(d["Annual_Premium"].median())), p_channel=float(d["Policy_Sales_Channel"].mode()[0]),
+    )
+
+
+EXAMPLES = {
+    "High intent": dict(p_gender="Male", p_age=44, p_dl=1, p_region=28.0, p_prev=0, p_vage="> 2 Years", p_dmg="Yes", p_prem=40454, p_channel=26.0),
+    "Low intent": dict(p_gender="Male", p_age=21, p_dl=1, p_region=11.0, p_prev=1, p_vage="< 1 Year", p_dmg="No", p_prem=28619, p_channel=152.0),
+}
+
+
+def current_raw() -> dict:
+    s = st.session_state
+    return dict(Gender=s.p_gender, Age=s.p_age, Driving_License=s.p_dl, Region_Code=s.p_region, Previously_Insured=s.p_prev,
+                Vehicle_Age=s.p_vage, Vehicle_Damage=s.p_dmg, Annual_Premium=s.p_prem, Policy_Sales_Channel=s.p_channel)
+
+
+def run_prediction():
+    raw = current_raw()
+    p, X = P.predict_proba(raw, get_bundle())
+    st.session_state["last"] = dict(raw=raw, p=p, X=X)
+
+
+def apply_example():
+    sel = st.session_state.get("ex_sel", "Average")
+    vals = defaults_from_data() if sel == "Average" else EXAMPLES.get(sel)
+    if vals:
+        st.session_state.update(vals)
+        run_prediction()
+
+
+def tab_predict():
+    for k, v in defaults_from_data().items():
+        st.session_state.setdefault(k, v)
+    st.session_state.setdefault("ex_sel", "Average")
+    if "last" not in st.session_state:
+        run_prediction()
+
+    left, right = st.columns([6, 5], gap="medium")
+    with left, st.container(key="card_inputs"):
+        card_head("Describe a customer", "Pick the values, then press Predict. Filters in the sidebar do not apply here.")
+        st.selectbox("Example customer", ["Average", "High intent", "Low intent"], key="ex_sel", on_change=apply_example)
+        regions = sorted(df_all["Region_Code"].unique())
+        channels = sorted(df_all["Policy_Sales_Channel"].unique())
+        yn = lambda v: "Yes (1)" if v == 1 else "No (0)"  # noqa: E731
+        with st.form("predict_form", border=False):
+            st.markdown('<div class="block-label">Customer</div>', unsafe_allow_html=True)
+            a, b_ = st.columns(2)
+            a.selectbox("Gender", ["Female", "Male"], key="p_gender")
+            b_.number_input("Age", min_value=0, max_value=120, step=1, key="p_age", help="Training data covers ages 20 to 85")
+            a, b_ = st.columns(2)
+            a.selectbox("Driving licence", [1, 0], format_func=yn, key="p_dl")
+            b_.selectbox("Region code", regions, format_func=lambda v: f"{int(v)}", key="p_region")
+            st.markdown('<div class="block-label">Vehicle</div>', unsafe_allow_html=True)
+            a, b_ = st.columns(2)
+            a.selectbox("Vehicle age", P.VEHICLE_AGES, key="p_vage")
+            b_.selectbox("Vehicle damage", ["Yes", "No"], key="p_dmg")
+            st.number_input("Annual premium", min_value=0, max_value=5_000_000, step=500, key="p_prem", help="Training data covers 2,630 to 540,165")
+            st.markdown('<div class="block-label">Policy</div>', unsafe_allow_html=True)
+            a, b_ = st.columns(2)
+            a.selectbox("Previously insured", [1, 0], format_func=yn, key="p_prev")
+            b_.selectbox("Sales channel", channels, format_func=lambda v: f"{int(v)}", key="p_channel")
+            submitted = st.form_submit_button("Predict probability", type="primary", width="stretch")
+        if submitted:
+            run_prediction()
+
+    last = st.session_state["last"]
+    p, raw = last["p"], last["raw"]
+    v = P.verdict(p)
+    chip = {"Low": ("low", "LOW", "Under 13%. Historically about 0 to 6% of customers in this band bought."),
+            "Medium": ("med", "MEDIUM", "13 to 35%. Historically about 25% of customers in this band bought."),
+            "High": ("high", "HIGH", "35% or more. Historically about 38% of customers in this band bought.")}[v]
+    likely = p >= P.THRESHOLD
+    warns = "".join(f"<div>⚠ {esc(w)}</div>" for w in P.range_warnings(raw))
+    with right, st.container(key="card_result"):
+        card_head("Purchase probability", "Calibrated XGBoost · ROC-AUC 0.855")
+        st.markdown(
+            f'<div class="res-wrap">{dial_svg(p)}'
+            '<div class="legend"><span><span style="color:#F5F5F5">▌</span> cut-off 12.97% (likely buyer above)</span>'
+            '<span><span style="color:#FFB38A">┆</span> average customer 12.26%</span></div>'
+            f'<div style="margin-top:14px"><span class="verdict {chip[0]}">{chip[1]} · {"Likely buyer" if likely else "Unlikely buyer"}</span></div>'
+            f'<div class="ctx"><b>{p / P.BASE_RATE:.1f}×</b> the average customer</div>'
+            f'<div class="hist">{chip[2]}</div>'
+            + (f'<div class="soft-warn">{warns}<div>The estimate is less reliable outside the training range.</div></div>' if warns else "")
+            + "</div>", unsafe_allow_html=True)
+        with st.expander("See model input"):
+            X = last["X"].T.rename(columns={0: "value"})
+            st.dataframe(X, width="stretch")
+            st.caption("The 17 values sent to the model.")
+
+
+# ------------------------------------------------------------------ page
+d = sidebar_filters()
+
+t1, t2, t3 = st.columns([6, 2.1, 2], gap="small", vertical_alignment="center")
+t1.markdown('<div class="topbar"><h1>Why customers buy vehicle insurance</h1><p>Every number is about the share of customers who said yes (Response = 1).</p></div>', unsafe_allow_html=True)
+t2.download_button("Export filtered data (CSV)", data=lambda: d.drop(columns=["Age_Band", "Prem_Band"]).to_csv(index=False), file_name="filtered_customers.csv",
+                   mime="text/csv", width="stretch", key="export")
+t3.button("＋ New prediction", on_click=goto_predict, width="stretch", key="newpred")
+
+st.radio("Section", NAV, key="nav", horizontal=True, label_visibility="collapsed")
+nav = st.session_state["nav"]
+
+if nav == "Predict Purchase":
+    tab_predict()
+elif len(d) == 0:
+    st.markdown('<div class="empty"><div style="font-size:34px">🔍</div><h3>No customers match these filters</h3>'
+                '<p>Widen the age or premium range, or press “Reset filters” in the sidebar.</p></div>', unsafe_allow_html=True)
+elif nav == "Overview":
+    with st.container(key="analytics"):
+        tab_overview(d)
+elif nav == "Customer Insights":
+    with st.container(key="analytics"):
+        tab_insights(d)
+else:
+    with st.container(key="analytics"):
+        tab_channels(d)
