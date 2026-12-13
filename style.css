@@ -274,3 +274,8 @@ table.mi td:last-child{ text-align:right; color:#fff; font-variant-numeric:tabul
 [data-testid="stExpander"] summary, [data-testid="stExpander"] summary:hover, [data-testid="stExpander"] summary:focus, [data-testid="stExpander"] details[open] > summary{ background:#101010 !important; }
 table.mi, table.mi tr, table.mi td{ background:transparent !important; border-left:0 !important; border-right:0 !important; border-top:0 !important; }
 table.mi td{ border-bottom:1px solid var(--line) !important; }
+/* predict tab: input card and result card end on the same line (extra space goes to the bottom of the shorter card) */
+[data-testid="stHorizontalBlock"]:has(.st-key-card_inputs){ align-items:stretch !important; }
+[data-testid="stHorizontalBlock"]:has(.st-key-card_inputs) > [data-testid="stColumn"] > [data-testid="stVerticalBlock"]{ height:100%; }
+[data-testid="stHorizontalBlock"]:has(.st-key-card_inputs) > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"]{ flex:1 1 auto; }
+[data-testid="stLayoutWrapper"] > .st-key-card_inputs, [data-testid="stLayoutWrapper"] > .st-key-card_result{ flex:1 1 auto; box-sizing:border-box; }
