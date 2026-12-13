@@ -23,6 +23,7 @@ PREM_LABELS = ["At floor (2.6k)", "2.6–25k", "25–35k", "35–45k", "45–60k
 STOPS = ["#6B2208", "#C44D0A", "#FF4A1A", "#FF7A3D", "#FFB38A"]  # dark -> light (higher = brighter)
 GREY = "#4A4A4A"
 MIN_N = 100
+VINT_LABELS = ["10-59", "60-109", "110-159", "160-209", "210-259", "260-299"]
 VAGE_WORDS = {"< 1 Year": "cars under 1 year", "1-2 Year": "cars 1–2 years old", "> 2 Years": "cars older than 2 years"}
 
 # ------------------------------------------------------------------ theme
@@ -35,6 +36,7 @@ def load_data() -> pd.DataFrame:
     df = pd.read_csv(HERE / "train.csv").drop(columns=["id"])
     df["Age_Band"] = pd.cut(df["Age"], [0, 25, 35, 45, 55, 65, 200], labels=AGE_LABELS)
     df["Prem_Band"] = pd.cut(df["Annual_Premium"], [0, 2630, 25000, 35000, 45000, 60000, 1e12], labels=PREM_LABELS)
+    df["Vintage_Band"] = pd.cut(df["Vintage"], [9, 59, 109, 159, 209, 259, 299], labels=VINT_LABELS)
     df["Gender"] = df["Gender"].astype("category")
     df["Vehicle_Damage"] = df["Vehicle_Damage"].astype("category")
     df["Vehicle_Age"] = pd.Categorical(df["Vehicle_Age"], categories=P.VEHICLE_AGES, ordered=True)
@@ -54,6 +56,7 @@ def overall(df: pd.DataFrame) -> dict:
 def kpi_stats(d: pd.DataFrame) -> dict:
     n = len(d)
     buyers = d[d["Response"] == 1]
+    # "damaged & not yet insured" group: vehicle damaged and no insurance yet
     hot = d[(d["Vehicle_Damage"] == "Yes") & (d["Previously_Insured"] == 0)]
     va = d.groupby("Vehicle_Age", observed=True)["Response"].agg(["size", "mean"])
     va = va[va["size"] >= MIN_N]
@@ -78,6 +81,7 @@ def baseline() -> dict:
 df_all = load_data()
 BASE = baseline()
 TOTAL = len(df_all)
+BASE_NI = float((df_all["Previously_Insured"] == 0).mean())  # share not insured yet, all customers
 
 # ------------------------------------------------------------------ session / filters
 YES_NO = {1: "Yes", 0: "No"}
@@ -250,9 +254,9 @@ def show(fig: go.Figure, key: str):
 
 
 # ------------------------------------------------------------------ SVG visuals
-def gauge_svg(rate: float, base: float) -> str:
+def gauge_svg(rate: float, base: float, caption: str = "not insured yet") -> str:
     N, cx, cy, r1, r2 = 30, 150, 150, 92, 126
-    scale = 0.5 if rate <= 0.5 else 1.0
+    scale = 1.0  # fixed 0-100% scale
     filled = int(round(min(rate / scale, 1) * N))
     if rate > 0:
         filled = max(filled, 1)
@@ -274,13 +278,13 @@ def gauge_svg(rate: float, base: float) -> str:
             + f'<line x1="{bx1:.1f}" y1="{by1:.1f}" x2="{bx2:.1f}" y2="{by2:.1f}" stroke="#F5F5F5" stroke-width="2" stroke-linecap="round"/>'
             f'<text x="{lx:.1f}" y="{ly:.1f}" fill="#8C8C8C" font-size="10" text-anchor="{anchor}">avg {base * 100:.1f}%</text>'
             f'<text x="{cx}" y="{cy - 6}" fill="#F5F5F5" font-size="38" font-weight="300" text-anchor="middle">{rate * 100:.1f}%</text>'
-            f'<text x="{cx}" y="{cy + 14}" fill="#8C8C8C" font-size="11" text-anchor="middle">response rate (selected)</text>'
+            f'<text x="{cx}" y="{cy + 14}" fill="#8C8C8C" font-size="11" text-anchor="middle">{caption}</text>'
             f'<text x="{cx - r2 + 4}" y="{cy + 30}" fill="#6a6a6a" font-size="10" text-anchor="middle">0%</text>'
             f'<text x="{cx + r2 - 4}" y="{cy + 30}" fill="#6a6a6a" font-size="10" text-anchor="middle">{int(scale * 100)}%</text></svg>')
 
 
 def dial_svg(p: float) -> str:
-    S, cx, cy = 0.60, 200, 200
+    S, cx, cy = 1.0, 200, 200  # dial scale 0-100%
     frac = min(max(p / S, 0), 1)
     A0, SW = -135.0, 270.0
 
@@ -294,7 +298,7 @@ def dial_svg(p: float) -> str:
            '<linearGradient id="pg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#C44D0A"/><stop offset="1" stop-color="#FF7A3D"/></linearGradient>'
            '<radialGradient id="bgp" cx="50%" cy="50%" r="50%"><stop offset="60%" stop-color="rgba(255,74,26,0)"/><stop offset="100%" stop-color="rgba(255,74,26,.10)"/></radialGradient></defs>'
            f'<circle cx="{cx}" cy="{cy}" r="178" fill="url(#bgp)"/>']
-    steps = 120  # 0.5% each
+    steps = 200  # 0.5% each
     for i in range(steps + 1):
         f = i / steps
         major, mid = i % 20 == 0, i % 10 == 0
@@ -304,8 +308,8 @@ def dial_svg(p: float) -> str:
         lit = f <= frac + 1e-9
         col = "#FF7A3D" if lit and (major or mid) else ("#B2461B" if lit else ("#8a8a8a" if major else "#3a3a3a"))
         out.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{col}" stroke-width="{2 if major else 1.2}" stroke-linecap="round"/>')
-    for k in range(0, 7):
-        f = k / 6
+    for k in range(0, 11):
+        f = k / 10
         x, y = pt(f, 136)
         out.append(f'<text x="{x:.1f}" y="{y + 3.5:.1f}" fill="#8C8C8C" font-size="10.5" text-anchor="middle">{k * 10}%</text>')
     r = 118
@@ -318,15 +322,15 @@ def dial_svg(p: float) -> str:
         out.append(f'<path d="M{sx:.1f} {sy:.1f} A{r} {r} 0 {large} 1 {px:.1f} {py:.1f}" fill="none" stroke="url(#pg)" stroke-width="10" stroke-linecap="round" filter="url(#dg)"/>')
         out.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="6.5" fill="#FF4A1A" stroke="#0B0B0C" stroke-width="2.5" filter="url(#dg)"/>')
     # threshold = solid white tick, baseline = dashed peach tick
-    tx1, ty1 = pt(P.THRESHOLD / S, 100)
-    tx2, ty2 = pt(P.THRESHOLD / S, 130)
+    tx1, ty1 = pt(P.THRESHOLD / S, 96)
+    tx2, ty2 = pt(P.THRESHOLD / S, 132)
     out.append(f'<line x1="{tx1:.1f}" y1="{ty1:.1f}" x2="{tx2:.1f}" y2="{ty2:.1f}" stroke="#F5F5F5" stroke-width="2.2" stroke-linecap="round"/>')
-    bx1, by1 = pt(P.BASE_RATE / S, 100)
-    bx2, by2 = pt(P.BASE_RATE / S, 130)
+    bx1, by1 = pt(P.BASE_RATE / S, 104)
+    bx2, by2 = pt(P.BASE_RATE / S, 124)
     out.append(f'<line x1="{bx1:.1f}" y1="{by1:.1f}" x2="{bx2:.1f}" y2="{by2:.1f}" stroke="#FFB38A" stroke-width="1.6" stroke-dasharray="3 3"/>')
     out.append(f'<text x="{cx}" y="{cy + 6}" fill="#F5F5F5" font-size="68" font-weight="300" text-anchor="middle" letter-spacing="-2">{p * 100:.1f}<tspan font-size="30" fill="#8C8C8C">%</tspan></text>')
     out.append(f'<text x="{cx}" y="{cy + 34}" fill="#8C8C8C" font-size="13" text-anchor="middle">chance this customer buys</text>')
-    out.append(f'<text x="{cx}" y="{cy + 132}" fill="#555" font-size="10.5" text-anchor="middle">dial scale 0–60%{" · capped" if p > S else ""}</text>')
+    out.append(f'<text x="{cx}" y="{cy + 132}" fill="#555" font-size="10.5" text-anchor="middle">dial scale 0–100%</text>')
     out.append("</svg>")
     return "".join(out)
 
@@ -397,7 +401,7 @@ def tab_overview(d: pd.DataFrame):
     cols = st.columns(4, gap="small")
     cards = [
         kpi_card(I_TREND, pct(k["rate"], 2), "Response rate", delta_pill(pr(k["rate"], b["rate"]), "pp")),
-        kpi_card(I_FLAME, pct(k["hot_rate"]), "Hot segment", delta_pill(pr(k["hot_rate"], b["hot_rate"]), "pp"), small=f"{k['hot_n']:,} customers", tip="Vehicle damaged and not yet insured"),
+        kpi_card(I_FLAME, pct(k["hot_rate"]), "Damaged &amp; not yet insured", delta_pill(pr(k["hot_rate"], b["hot_rate"]), "pp"), small=f"{k['hot_n']:,} customers", tip="Response rate among customers whose vehicle was damaged and who have no insurance yet."),
     ]
     if k["va_best"] is not None:
         cards.append(kpi_card(I_CAR, pct(k["va_rate"]), "Best vehicle age", delta_pill(pr(k["va_rate"], b["va_all"].get(k["va_best"], k["va_rate"])), "pp"), small=k["va_best"], tip="Vehicle-age group with the highest response rate (100+ customers)"))
@@ -413,23 +417,34 @@ def tab_overview(d: pd.DataFrame):
     st.markdown('<div class="foot">Badges compare the selected customers with the full dataset. pp = percentage points.</div>', unsafe_allow_html=True)
 
     c1, c2 = st.columns(2, gap="small")
-    with c1, st.container(key="card_sankey"):
-        card_head("Where do our buyers come from?", "Share of all interested customers, by customer type")
-        fig_src, src_text = buyer_sources(d)
-        if fig_src is None:
-            st.markdown('<div class="empty inline"><div style="font-size:34px">🔍</div><h3>No interested customers in this selection</h3>'
-                        '<p>Widen the filters in the sidebar, or press “Reset filters”.</p></div>', unsafe_allow_html=True)
+    with c1, st.container(key="card_loyalty"):
+        card_head("Does customer loyalty matter?", f"Response rate by how long people have been customers (days). Dashed line = all customers ({BASE['rate'] * 100:.1f}%)")
+        gv = agg_by(d, "Vintage_Band")
+        show(vbars(gv, b["rate"], h=300), "vintage")
+        gg = gv[gv["n"] >= MIN_N]
+        if len(gg) >= 2:
+            hi, lo = gg["rate"].idxmax(), gg["rate"].idxmin()
+            rh, rl = gg.loc[hi, "rate"], gg.loc[lo, "rate"]
+            if (rh - rl) * 100 <= 2:
+                takeaway(f"Tenure barely matters: every band sits between <b>{rl * 100:.1f}%</b> and <b>{rh * 100:.1f}%</b>")
+            elif rl > 0:
+                takeaway(f"<b>{hi}</b> responds best at <b>{rh * 100:.1f}%</b>, <b>{rh / rl:.1f}x</b> the weakest band")
+            else:
+                takeaway(f"<b>{hi}</b> responds best at <b>{rh * 100:.1f}%</b>, while the weakest band has no buyers")
         else:
-            show(fig_src, "sources")
-            takeaway(src_text)
+            takeaway("Only one tenure band (with 100+ customers) is in view.")
     with c2, st.container(key="card_gauge"):
-        card_head("Overall response rate", "Share of selected customers who said yes")
-        st.markdown(f'<div class="gauge-wrap">{gauge_svg(k["rate"], b["rate"])}</div>', unsafe_allow_html=True)
-        st.markdown(f'<div class="stat3"><div><b>{k["buyers"]:,}</b><span>interested</span></div><div><b>{k["n"] - k["buyers"]:,}</b><span>not interested</span></div>'
-                    f'<div><b>{b["rate"] * 100:.2f}%</b><span>all-customer average</span></div></div>', unsafe_allow_html=True)
-        diff = pr(k["rate"], b["rate"])
-        word = "above" if diff > 0.05 else ("below" if diff < -0.05 else "in line with")
-        takeaway(f"Selected customers respond <b>{abs(diff):.1f} pp {word}</b> the all-customer average." if word != "in line with" else "Selected customers respond <b>in line with</b> the all-customer average.")
+        card_head("Untapped market", "Share of selected customers who don't have insurance yet")
+        n_ni = int((d["Previously_Insured"] == 0).sum())
+        share_ni = n_ni / len(d) if len(d) else 0.0
+        st.markdown(f'<div class="gauge-wrap">{gauge_svg(share_ni, BASE_NI, "not insured yet")}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="stat3"><div><b>{n_ni:,}</b><span>not insured yet</span></div><div><b>{len(d) - n_ni:,}</b><span>already insured</span></div>'
+                    f'<div><b>{BASE_NI * 100:.1f}%</b><span>all-customer average</span></div></div>', unsafe_allow_html=True)
+        by = d[d["Response"] == 1]
+        if len(by):
+            takeaway(f"<b>{(by['Previously_Insured'] == 0).mean() * 100:.1f}%</b> of buyers in this selection were not insured yet")
+        else:
+            takeaway("No interested customers in this selection")
 
     c3, c4 = st.columns(2, gap="small")
     with c3, st.container(key="card_vage"):
@@ -449,46 +464,6 @@ def tab_overview(d: pd.DataFrame):
         fig, best = tiles(d)
         show(fig, "tiles")
         takeaway(best)
-
-
-def buyer_sources(d: pd.DataFrame):
-    """Horizontal bars: each customer type's share of ALL interested customers (Response = 1)."""
-    total = int(d["Response"].sum())
-    if total == 0:
-        return None, ""
-    spec = [("Not insured yet + vehicle damaged", 0, "Yes", "not insured and had a damaged vehicle"),
-            ("Not insured yet + no damage", 0, "No", "not insured and had no vehicle damage"),
-            ("Already insured + vehicle damaged", 1, "Yes", "already insured and had a damaged vehicle"),
-            ("Already insured + no damage", 1, "No", "already insured and had no vehicle damage")]
-    rows = []
-    for name, pi, dm, desc in spec:
-        s = d[(d["Previously_Insured"] == pi) & (d["Vehicle_Damage"] == dm)]["Response"]
-        n, bu = len(s), int(s.sum())
-        rows.append(dict(name=name, desc=desc, n=n, buyers=bu, share=bu / total, rate=(bu / n if n else float("nan"))))
-    rows.sort(key=lambda r: -r["share"])
-    fmt = lambda x: f"{x * 100:.2f}%" if x < 0.01 else f"{x * 100:.1f}%"  # noqa: E731
-    share = [r["share"] * 100 for r in rows]
-    low = [0 < r["n"] < MIN_N for r in rows]
-    cols = ["#FF4A1A" if (i == 0 and not low[i]) else (GREY if low[i] else "#7A3A1A") for i in range(len(rows))]
-    ypos = list(range(len(rows)))
-    stats = [f"{fmt(r['share'])} | {r['buyers']:,} buyers | " + (f"{fmt(r['rate'])} respond" if r["n"] else "no customers") for r in rows]
-    cd = [[r["n"], r["buyers"], r["name"], fmt(r["rate"]) if r["n"] else "–", fmt(r["share"])] for r in rows]
-    hover = ("<b>%{customdata[2]}</b><br>Customers: %{customdata[0]:,}<br>Buyers: %{customdata[1]:,}"
-             "<br>Share of all buyers: %{customdata[4]}<br>Response rate: %{customdata[3]}<extra></extra>")
-    fig = go.Figure()
-    fig.add_trace(go.Bar(y=ypos, x=share, orientation="h", marker=dict(color=cols, opacity=0.16, cornerradius=14), width=0.36, hoverinfo="skip"))
-    fig.add_trace(go.Bar(y=ypos, x=share, orientation="h", width=0.2, marker=dict(color=cols, cornerradius=7), customdata=cd, hovertemplate=hover))
-    # name + numbers sit ABOVE each bar so they never clip, whatever the card width
-    ann = [dict(x=0, y=i - 0.2, xref="x", yref="y", xanchor="left", yanchor="bottom", showarrow=False, align="left",
-                text=f"<span style='color:#CFCFCF;font-size:12px'>{r['name']}{'  ⚠ few customers' if lw else ''}</span><br>"
-                     f"<span style='color:#F5F5F5;font-size:12px'><b>{stats[i]}</b></span>") for i, (r, lw) in enumerate(zip(rows, low))]
-    base_layout(fig, h=330, l=4, r=10, t=6, b=4)
-    fig.update_layout(annotations=ann)
-    fig.update_yaxes(range=[len(rows) - 0.45, -0.75], visible=False, showgrid=False)
-    fig.update_xaxes(range=[0, 100], visible=False, showgrid=False)
-    top = rows[0]
-    msg = f"<b>{fmt(top['share'])}</b> of buyers were {top['desc']}"
-    return fig, msg
 
 
 def tiles(d: pd.DataFrame):
@@ -683,7 +658,7 @@ d = sidebar_filters()
 
 t1, t2, t3 = st.columns([6, 2.1, 2], gap="small", vertical_alignment="center")
 t1.markdown('<div class="topbar"><h1>Why customers buy vehicle insurance</h1><p>Every number is about the share of customers who said yes (Response = 1).</p></div>', unsafe_allow_html=True)
-t2.download_button("Export filtered data (CSV)", data=lambda: d.drop(columns=["Age_Band", "Prem_Band"]).to_csv(index=False), file_name="filtered_customers.csv",
+t2.download_button("Export filtered data (CSV)", data=lambda: d.drop(columns=["Age_Band", "Prem_Band", "Vintage_Band"]).to_csv(index=False), file_name="filtered_customers.csv",
                    mime="text/csv", width="stretch", key="export")
 t3.button("＋ New prediction", on_click=goto_predict, width="stretch", key="newpred")
 
