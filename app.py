@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -136,12 +137,19 @@ def delta_pill(val: float, unit: str, digits=1, flat_eps=0.05, abs_text: str | N
     return f'<span class="pill {cls}">{arrow} {txt}</span>'
 
 
-def kpi_card(icon: str, value: str, caption: str, pill: str, small: str = "", tip: str = "") -> str:
+def kpi_card(icon: str, value: str, caption: str, pill: str, small: str = "", tip: str = "", uid: str = "kf", back: str = "") -> str:
+    """Big KPI card with a CSS-only flip: a hidden checkbox + the arrow <label>. Both faces share one grid cell."""
     sub = esc(small) if small else "&nbsp;"
     tt = f' title="{esc(tip)}"' if tip else ""
-    return (f'<div class="kpi"><div class="kpi-top"><span class="chip">{icon}</span><span class="go">{I_ARROW}</span></div>'
-            f'<div class="kpi-mid"><div class="kpi-val">{value}</div><div class="kpi-sub">{sub}</div></div>'
-            f'<div class="kpi-bot"><span class="kpi-cap"{tt}>{caption}</span>{pill}</div></div>')
+    name = caption  # already html-safe (e.g. "Damaged &amp; not yet insured")
+    arrow = lambda: f'<label class="go" for="{uid}">{I_ARROW}</label>'  # noqa: E731
+    front = (f'<div class="kpi kf-front"><div class="kpi-top"><span class="chip">{icon}</span>{arrow()}</div>'
+             f'<div class="kpi-mid"><div class="kpi-val">{value}</div><div class="kpi-sub">{sub}</div></div>'
+             f'<div class="kpi-bot"><span class="kpi-cap"{tt}>{caption}</span>{pill}</div></div>')
+    back_face = (f'<div class="kpi kf-back"><div class="kpi-top"><span class="kb-title">{name}</span>{arrow()}</div>'
+                 f'<div class="kb-body">{back}</div><div class="kb-badge">+x pp = difference from all customers</div></div>')
+    return (f'<div class="kpi-wrap"><input type="checkbox" class="kf-cb" id="{uid}" role="button" aria-pressed="false" aria-label="Flip card: {esc(re.sub("<[^>]+>|&amp;", " ", name))}">'
+            f'{front}{back_face}</div>')
 
 
 def mini_item(label: str, value: str, delta_html: str) -> str:
@@ -249,8 +257,15 @@ def hbars(g: pd.DataFrame, prefix: str, base_rate: float, h=420) -> go.Figure:
     return fig
 
 
+PLOT_CONFIG = {"scrollZoom": False, "doubleClick": False, "displayModeBar": False, "showTips": False, "staticPlot": False}
+
+
 def show(fig: go.Figure, key: str):
-    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key=key)
+    # no drag / zoom / pan, so swiping over a chart scrolls the page; hover and tap labels still work
+    fig.update_layout(dragmode=False)
+    fig.update_xaxes(fixedrange=True)
+    fig.update_yaxes(fixedrange=True)
+    st.plotly_chart(fig, width="stretch", config=PLOT_CONFIG, key=key)
 
 
 # ------------------------------------------------------------------ SVG visuals
@@ -400,18 +415,25 @@ def tab_overview(d: pd.DataFrame):
 
     cols = st.columns(4, gap="small")
     cards = [
-        kpi_card(I_TREND, pct(k["rate"], 2), "Response rate", delta_pill(pr(k["rate"], b["rate"]), "pp")),
-        kpi_card(I_FLAME, pct(k["hot_rate"]), "Damaged &amp; not yet insured", delta_pill(pr(k["hot_rate"], b["hot_rate"]), "pp"), small=f"{k['hot_n']:,} customers", tip="Response rate among customers whose vehicle was damaged and who have no insurance yet."),
+        kpi_card(I_TREND, pct(k["rate"], 2), "Response rate", delta_pill(pr(k["rate"], b["rate"]), "pp"), uid="kf-rate",
+                 back=f"Out of every 100 customers in view, about {k['rate'] * 100:.0f} said yes to buying vehicle insurance."),
+        kpi_card(I_FLAME, pct(k["hot_rate"]), "Damaged &amp; not yet insured", delta_pill(pr(k["hot_rate"], b["hot_rate"]), "pp"), small=f"{k['hot_n']:,} customers", tip="Response rate among customers whose vehicle was damaged and who have no insurance yet.", uid="kf-hot",
+                 back=(f"Customers whose vehicle was damaged and who have no insurance yet. {k['hot_rate'] * 100:.0f} out of every 100 of them said yes."
+                       if k["hot_n"] else "Customers whose vehicle was damaged and who have no insurance yet. None are in the current selection.")),
     ]
     if k["va_best"] is not None:
-        cards.append(kpi_card(I_CAR, pct(k["va_rate"]), "Best vehicle age", delta_pill(pr(k["va_rate"], b["va_all"].get(k["va_best"], k["va_rate"])), "pp"), small=k["va_best"], tip="Vehicle-age group with the highest response rate (100+ customers)"))
+        cards.append(kpi_card(I_CAR, pct(k["va_rate"]), "Best vehicle age", delta_pill(pr(k["va_rate"], b["va_all"].get(k["va_best"], k["va_rate"])), "pp"), small=k["va_best"], tip="Vehicle-age group with the highest response rate (100+ customers)", uid="kf-va",
+                              back=f"The vehicle age group that says yes most often: {esc(k['va_best'])}, where {pct(k['va_rate'])} of customers said yes."))
     else:
-        cards.append(kpi_card(I_CAR, "–", "Best vehicle age", delta_pill(float("nan"), ""), small="needs 100+ customers"))
+        cards.append(kpi_card(I_CAR, "–", "Best vehicle age", delta_pill(float("nan"), ""), small="needs 100+ customers", uid="kf-va",
+                              back="The vehicle age group that says yes most often. No group has 100+ customers in this selection yet."))
     if k["ch_best"] is not None:
         cards.append(kpi_card(I_SIGNAL, pct(k["ch_rate"]), "Best sales channel", delta_pill(pr(k["ch_rate"], b["ch_all"].get(k["ch_best"], k["ch_rate"])), "pp"),
-                              small=f"Channel {int(k['ch_best'])}", tip="Among channels with 500+ customers"))
+                              small=f"Channel {int(k['ch_best'])}", tip="Among channels with 500+ customers", uid="kf-ch",
+                              back=f"The sales channel with the highest yes rate (among channels with 500+ customers): channel {int(k['ch_best'])}, at {pct(k['ch_rate'])}."))
     else:
-        cards.append(kpi_card(I_SIGNAL, "–", "Best sales channel", delta_pill(float("nan"), ""), small="needs 500+ customers"))
+        cards.append(kpi_card(I_SIGNAL, "–", "Best sales channel", delta_pill(float("nan"), ""), small="needs 500+ customers", uid="kf-ch",
+                              back="The sales channel with the highest yes rate. No channel has 500+ customers in this selection yet."))
     for c, h in zip(cols, cards):
         c.markdown(h, unsafe_allow_html=True)
     st.markdown('<div class="foot">Badges compare the selected customers with the full dataset. pp = percentage points.</div>', unsafe_allow_html=True)
@@ -679,3 +701,61 @@ elif nav == "Customer Insights":
 else:
     with st.container(key="analytics"):
         tab_channels(d)
+
+# ---- touch helper (runs once in the parent page): a second tap on the same bar hides its label;
+#      tapping elsewhere or scrolling hides it too. Touch events only, so desktop hover is untouched.
+import streamlit.components.v1 as components  # noqa: E402
+
+TAP_JS = r"""
+(function () {
+  var p = window.parent;
+  if (!p || p.__tapHideLoaded) return;
+  p.__tapHideLoaded = true;
+  var code = '(' + function () {
+    var doc = document, st = null;
+    function key(gd) {
+      var h = gd && gd._hoverdata;
+      if (!h || !h.length) return '';
+      return h.map(function (q) { return q.curveNumber + ':' + (q.pointNumber != null ? q.pointNumber : q.pointIndex); }).join('|');
+    }
+    function unhover(gd) {
+      var layer = gd.querySelector('.nsewdrag') || gd.querySelector('.draglayer .drag') || gd.querySelector('.main-svg');
+      if (!layer) return;
+      layer.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, cancelable: true, view: window, relatedTarget: doc.body }));
+    }
+    function hideAll(except) {
+      doc.querySelectorAll('.js-plotly-plot').forEach(function (gd) { if (gd !== except && key(gd)) unhover(gd); });
+    }
+    doc.addEventListener('touchstart', function (e) {
+      var t = e.touches[0], gd = e.target.closest ? e.target.closest('.js-plotly-plot') : null;
+      st = { x: t.clientX, y: t.clientY, moved: false, gd: gd, before: gd ? key(gd) : '' };
+      hideAll(gd);
+      if (gd) e.stopPropagation();   // keep Plotly's own touch handler from blocking page scroll
+    }, { capture: true, passive: true });
+    doc.addEventListener('touchmove', function (e) {
+      if (!st) return;
+      var t = e.touches[0];
+      if (!st.moved && (Math.abs(t.clientX - st.x) > 8 || Math.abs(t.clientY - st.y) > 8)) { st.moved = true; hideAll(null); }
+      if (st.gd) e.stopPropagation();
+    }, { capture: true, passive: true });
+    doc.addEventListener('touchend', function (e) {
+      var s = st; st = null;
+      if (s && s.gd) e.stopPropagation();
+      if (!s || s.moved || !s.gd || !s.before) return;
+      setTimeout(function () { if (key(s.gd) === s.before) unhover(s.gd); }, 120);   // same bar tapped again -> hide
+    }, { capture: true, passive: true });
+    doc.addEventListener('scroll', function () { hideAll(null); }, { capture: true, passive: true });
+    // keyboard + screen-reader state for the KPI flip cards (the flip itself is CSS only)
+    doc.addEventListener('change', function (e) {
+      if (e.target && e.target.classList && e.target.classList.contains('kf-cb')) e.target.setAttribute('aria-pressed', e.target.checked ? 'true' : 'false');
+    }, true);
+    doc.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && e.target && e.target.classList && e.target.classList.contains('kf-cb')) { e.preventDefault(); e.target.click(); }
+    }, true);
+  } + ')();';
+  var s = p.document.createElement('script');
+  s.text = code;
+  p.document.head.appendChild(s);
+})();
+"""
+components.html(f"<script>{TAP_JS}</script>", height=0)

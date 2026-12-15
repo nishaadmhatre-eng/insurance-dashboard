@@ -389,3 +389,24 @@ table.mi td{ border-bottom:1px solid var(--line) !important; }
   [data-tag] button::after{ content:""; position:absolute; inset:-14px; }
   [data-testid="stSidebar"][data-collapsed="true"]{ visibility:hidden; box-shadow:none; }
 }
+
+/* ---------- charts: swipes over a chart scroll the page (no drag / pan / zoom on touch) ---------- */
+.js-plotly-plot, .plotly, .main-svg, .js-plotly-plot .draglayer, .js-plotly-plot .draglayer .drag, .js-plotly-plot .nsewdrag{ touch-action:pan-y !important; }
+[data-testid="stElementContainer"]:has(> iframe[height="0"]){ display:none; }
+
+/* ---------- KPI cards: flip with the arrow button (hidden checkbox + label, no JavaScript needed) ---------- */
+.kpi-wrap{ position:relative; display:grid; }
+.kpi-wrap > .kpi{ grid-area:1 / 1; transition:transform .5s ease-in-out, visibility 0s linear .25s, box-shadow .3s; }
+.kf-cb{ position:absolute; top:16px; right:18px; width:34px; height:34px; margin:0; opacity:0; pointer-events:none; z-index:3; }
+.kpi .go{ cursor:pointer; }
+.kf-back{ visibility:hidden; transform:perspective(1100px) rotateY(180deg); pointer-events:none; justify-content:flex-start !important;
+  background:var(--btn) !important; border-color:rgba(255,255,255,.2) !important; box-shadow:0 18px 50px -18px rgba(255,74,26,.75); }
+.kf-back::before{ display:none; }
+.kf-back .go{ background:linear-gradient(180deg,var(--card-a),var(--card-b)); box-shadow:0 6px 16px -4px rgba(0,0,0,.55); }
+.kf-cb:checked ~ .kf-front{ visibility:hidden; transform:perspective(1100px) rotateY(-180deg); pointer-events:none; }
+.kf-cb:checked ~ .kf-back{ visibility:visible; transform:perspective(1100px) rotateY(0deg); pointer-events:auto; }
+.kf-cb:focus-visible ~ .kf-front .go, .kf-cb:focus-visible ~ .kf-back .go{ outline:2px solid #fff; outline-offset:3px; }
+.kb-title{ font-size:12.5px; font-weight:600; color:#fff; line-height:1.25; padding-right:8px; }
+.kb-body{ font-size:12px; line-height:1.35; color:#fff; margin-top:10px; }
+.kb-badge{ font-size:11px; line-height:1.3; color:rgba(255,255,255,.88); margin-top:auto; padding-top:6px; border-top:1px solid rgba(255,255,255,.28); }
+@media (prefers-reduced-motion: reduce){ .kpi-wrap > .kpi{ transition:none; } }
