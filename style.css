@@ -391,7 +391,7 @@ table.mi td{ border-bottom:1px solid var(--line) !important; }
 }
 
 /* ---------- charts: swipes over a chart scroll the page (no drag / pan / zoom on touch) ---------- */
-.js-plotly-plot, .plotly, .main-svg, .js-plotly-plot .draglayer, .js-plotly-plot .draglayer .drag, .js-plotly-plot .nsewdrag{ touch-action:pan-y !important; }
+.js-plotly-plot, .plotly, .main-svg, .js-plotly-plot .draglayer, .js-plotly-plot .draglayer .drag, .js-plotly-plot .nsewdrag, .js-plotly-plot .hoverlayer, [data-testid="stPlotlyChart"], [data-testid="stPlotlyChart"] *{ touch-action:pan-x pan-y !important; }
 [data-testid="stElementContainer"]:has(> iframe[height="0"]){ display:none; }
 
 /* ---------- KPI cards: flip with the arrow button (hidden checkbox + label, no JavaScript needed) ---------- */
