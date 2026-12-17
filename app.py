@@ -21,14 +21,34 @@ st.set_page_config(page_title="Cross-Sell Insights", page_icon="🔶", layout="w
 NAV = ["Overview", "Customer Insights", "Channels & Regions", "Predict Purchase"]
 AGE_LABELS = ["25 & under", "26–35", "36–45", "46–55", "56–65", "66+"]
 PREM_LABELS = ["At floor (2.6k)", "2.6–25k", "25–35k", "35–45k", "45–60k", "60k+"]
-STOPS = ["#6B2208", "#C44D0A", "#FF4A1A", "#FF7A3D", "#FFB38A"]  # dark -> light (higher = brighter)
-GREY = "#4A4A4A"
+THEMES = {
+    "dark": dict(
+        stops=["#6B2208", "#C44D0A", "#FF4A1A", "#FF7A3D", "#FFB38A"],  # low -> high (higher = brighter)
+        grey="#4A4A4A", muted="#8C8C8C", text="#F5F5F5", text2="#CFCFCF", hover_bg="#151515", hover_text="#F5F5F5",
+        axis_line="rgba(255,255,255,.08)", grid="rgba(255,255,255,.06)", ref_line="rgba(255,255,255,.35)",
+        trend_line="rgba(255,179,138,.35)", trend_marker="rgba(255,179,138,.5)",
+        gauge_off="#262626", gauge_mark="#F5F5F5", gauge_min="#6a6a6a",
+        tick_major="#8a8a8a", tick_minor="#3a3a3a", track="#1d1d1d", dot_stroke="#0B0B0C", thr="#F5F5F5", base_line="#FFB38A", note="#555",
+        heat=[[0, "#1B1B1B"], [0.12, "#3a1708"], [0.5, "#C44D0A"], [1, "#FF4A1A"]], legend_mark="#F5F5F5"),
+    "light": dict(
+        stops=["#FFD9C4", "#FFB38A", "#FF7A3D", "#FF4A1A", "#C93A0E"],  # low -> high (higher = stronger)
+        grey="#CFC6BF", muted="#6F6760", text="#1E1A17", text2="#3B342E", hover_bg="#FFFFFF", hover_text="#1E1A17",
+        axis_line="rgba(30,20,10,.14)", grid="rgba(30,20,10,.08)", ref_line="rgba(30,20,10,.40)",
+        trend_line="rgba(232,83,31,.45)", trend_marker="rgba(232,83,31,.6)",
+        gauge_off="#E8DED6", gauge_mark="#1E1A17", gauge_min="#8A817A",
+        tick_major="#9A918A", tick_minor="#D9CFC7", track="#EADFD6", dot_stroke="#FFFFFF", thr="#1E1A17", base_line="#E8531F", note="#8A817A",
+        heat=[[0, "#F1E8E1"], [0.12, "#FFE3D3"], [0.5, "#FF9A66"], [1, "#FF4A1A"]], legend_mark="#1E1A17"),
+}
+LIGHT = bool(st.session_state.get("theme_light", False))  # default = dark
+T = THEMES["light" if LIGHT else "dark"]
+STOPS = T["stops"]
+GREY = T["grey"]
 MIN_N = 100
 VINT_LABELS = ["10-59", "60-109", "110-159", "160-209", "210-259", "260-299"]
 VAGE_WORDS = {"< 1 Year": "cars under 1 year", "1-2 Year": "cars 1–2 years old", "> 2 Years": "cars older than 2 years"}
 
 # ------------------------------------------------------------------ theme
-st.markdown(f"<style>{(HERE / 'style.css').read_text()}</style>", unsafe_allow_html=True)
+st.markdown(f"<style>{(HERE / 'style.css').read_text()}</style>" + ('<span class="is-light" hidden></span>' if LIGHT else ""), unsafe_allow_html=True)
 
 
 # ------------------------------------------------------------------ data
@@ -185,12 +205,12 @@ def ramp(vals, floor=0.3):
 def base_layout(fig: go.Figure, h=300, l=8, r=8, t=8, b=8) -> go.Figure:
     fig.update_layout(
         height=h, margin=dict(l=l, r=r, t=t, b=b), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Inter, sans-serif", size=11, color="#8C8C8C"), showlegend=False,
-        hoverlabel=dict(bgcolor="#151515", bordercolor="#FF4A1A", font=dict(family="Inter, sans-serif", size=12, color="#F5F5F5")),
+        font=dict(family="Inter, sans-serif", size=11, color=T["muted"]), showlegend=False,
+        hoverlabel=dict(bgcolor=T["hover_bg"], bordercolor="#FF4A1A", font=dict(family="Inter, sans-serif", size=12, color=T["hover_text"])),
         bargap=0.38, barmode="overlay",
     )
-    fig.update_xaxes(showgrid=False, zeroline=False, linecolor="rgba(255,255,255,.08)", tickfont=dict(size=11, color="#8C8C8C"))
-    fig.update_yaxes(gridcolor="rgba(255,255,255,.06)", zeroline=False, tickfont=dict(size=11, color="#8C8C8C"))
+    fig.update_xaxes(showgrid=False, zeroline=False, linecolor=T["axis_line"], tickfont=dict(size=11, color=T["muted"]))
+    fig.update_yaxes(gridcolor=T["grid"], zeroline=False, tickfont=dict(size=11, color=T["muted"]))
     return fig
 
 
@@ -212,7 +232,7 @@ def vbars(g: pd.DataFrame, base_rate: float, h=290, line_n=False) -> go.Figure:
     rate = g["rate"].to_numpy() * 100
     low = (g["n"] < MIN_N).to_numpy()
     cols = [GREY if lw else c for lw, c in zip(low, ramp(rate))]
-    text = [f"{r:.1f}%<br><span style='font-size:10px;color:#8C8C8C'>{n:,}</span>" + ("<br>⚠ few customers" if lw else "")
+    text = [f"{r:.1f}%<br><span style='font-size:10px;color:{T['muted']}'>{n:,}</span>" + ("<br>⚠ few customers" if lw else "")
             for r, n, lw in zip(rate, g["n"], low)]
     if line_n:
         fig = make_subplots(specs=[[{"secondary_y": True}]])
@@ -221,12 +241,12 @@ def vbars(g: pd.DataFrame, base_rate: float, h=290, line_n=False) -> go.Figure:
     cd = _custom(g, names)
     glow = go.Bar(x=names, y=rate, marker=dict(color=cols, opacity=0.16, cornerradius=14), width=0.86, hoverinfo="skip")
     main = go.Bar(x=names, y=rate, width=0.56, marker=dict(color=cols, cornerradius=10, line=dict(width=0)), text=text, textposition="outside",
-                  textfont=dict(color="#F5F5F5", size=12), customdata=cd, hovertemplate=HOVER, cliponaxis=False)
+                  textfont=dict(color=T["text"], size=12), customdata=cd, hovertemplate=HOVER, cliponaxis=False)
     if line_n:
         fig.add_trace(glow, secondary_y=False)
         fig.add_trace(main, secondary_y=False)
-        fig.add_trace(go.Scatter(x=names, y=g["n"], mode="lines+markers", line=dict(color="rgba(255,179,138,.35)", width=2, dash="dot", shape="spline"),
-                                 marker=dict(size=5, color="rgba(255,179,138,.5)"), customdata=cd,
+        fig.add_trace(go.Scatter(x=names, y=g["n"], mode="lines+markers", line=dict(color=T["trend_line"], width=2, dash="dot", shape="spline"),
+                                 marker=dict(size=5, color=T["trend_marker"]), customdata=cd,
                                  hovertemplate="<b>%{customdata[2]}</b><br>Customers: %{y:,}<extra></extra>"), secondary_y=True)
         fig.update_yaxes(visible=False, secondary_y=True, range=[0, float(g["n"].max()) * 1.9])
     else:
@@ -234,7 +254,7 @@ def vbars(g: pd.DataFrame, base_rate: float, h=290, line_n=False) -> go.Figure:
         fig.add_trace(main)
     base_layout(fig, h=h, t=36)
     fig.update_yaxes(range=[0, max(float(rate.max()) * 1.12, base_rate * 100 * 1.15)], ticksuffix="%", secondary_y=False if line_n else None)
-    fig.add_hline(y=base_rate * 100, line=dict(color="rgba(255,255,255,.35)", width=1, dash="dash"))
+    fig.add_hline(y=base_rate * 100, line=dict(color=T["ref_line"], width=1, dash="dash"))
     return fig
 
 
@@ -249,11 +269,11 @@ def hbars(g: pd.DataFrame, prefix: str, base_rate: float, h=420) -> go.Figure:
     fig = go.Figure()
     fig.add_trace(go.Bar(y=names, x=rate, orientation="h", marker=dict(color=cols, opacity=0.16, cornerradius=14), width=0.84, hoverinfo="skip"))
     fig.add_trace(go.Bar(y=names, x=rate, orientation="h", width=0.52, marker=dict(color=cols, cornerradius=8), text=text, textposition="outside",
-                         textfont=dict(color="#F5F5F5", size=11.5), customdata=cd, hovertemplate=HOVER, cliponaxis=False))
+                         textfont=dict(color=T["text"], size=11.5), customdata=cd, hovertemplate=HOVER, cliponaxis=False))
     base_layout(fig, h=h, l=4, r=10, t=6)
-    fig.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(size=12, color="#CFCFCF"))
-    fig.update_xaxes(range=[0, max(float(rate.max()) * 1.75, 10)], ticksuffix="%", gridcolor="rgba(255,255,255,.06)", showgrid=True)
-    fig.add_vline(x=base_rate * 100, line=dict(color="rgba(255,255,255,.35)", width=1, dash="dash"))
+    fig.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(size=12, color=T["text2"]))
+    fig.update_xaxes(range=[0, max(float(rate.max()) * 1.75, 10)], ticksuffix="%", gridcolor=T["grid"], showgrid=True)
+    fig.add_vline(x=base_rate * 100, line=dict(color=T["ref_line"], width=1, dash="dash"))
     return fig
 
 
@@ -281,7 +301,7 @@ def gauge_svg(rate: float, base: float, caption: str = "not insured yet") -> str
         a = math.pi * (1 - i / (N - 1))
         x1, y1, x2, y2 = cx + r1 * math.cos(a), cy - r1 * math.sin(a), cx + r2 * math.cos(a), cy - r2 * math.sin(a)
         on = i < filled
-        seg.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{cols[i] if on else "#262626"}" '
+        seg.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{cols[i] if on else T["gauge_off"]}" '
                    f'stroke-width="8" stroke-linecap="round"' + (' filter="url(#gl)"' if on else "") + "/>")
     ba = math.pi * (1 - min(base / scale, 1))
     bx1, by1, bx2, by2 = cx + 132 * math.cos(ba), cy - 132 * math.sin(ba), cx + 142 * math.cos(ba), cy - 142 * math.sin(ba)
@@ -290,12 +310,12 @@ def gauge_svg(rate: float, base: float, caption: str = "not insured yet") -> str
     return (f'<svg viewBox="-30 -6 360 200" xmlns="http://www.w3.org/2000/svg"><defs><filter id="gl" x="-50%" y="-50%" width="200%" height="200%">'
             f'<feGaussianBlur stdDeviation="2.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>'
             + "".join(seg)
-            + f'<line x1="{bx1:.1f}" y1="{by1:.1f}" x2="{bx2:.1f}" y2="{by2:.1f}" stroke="#F5F5F5" stroke-width="2" stroke-linecap="round"/>'
-            f'<text x="{lx:.1f}" y="{ly:.1f}" fill="#8C8C8C" font-size="10" text-anchor="{anchor}">avg {base * 100:.1f}%</text>'
-            f'<text x="{cx}" y="{cy - 6}" fill="#F5F5F5" font-size="38" font-weight="300" text-anchor="middle">{rate * 100:.1f}%</text>'
-            f'<text x="{cx}" y="{cy + 14}" fill="#8C8C8C" font-size="11" text-anchor="middle">{caption}</text>'
-            f'<text x="{cx - r2 + 4}" y="{cy + 30}" fill="#6a6a6a" font-size="10" text-anchor="middle">0%</text>'
-            f'<text x="{cx + r2 - 4}" y="{cy + 30}" fill="#6a6a6a" font-size="10" text-anchor="middle">{int(scale * 100)}%</text></svg>')
+            + f'<line x1="{bx1:.1f}" y1="{by1:.1f}" x2="{bx2:.1f}" y2="{by2:.1f}" stroke="{T["gauge_mark"]}" stroke-width="2" stroke-linecap="round"/>'
+            f'<text x="{lx:.1f}" y="{ly:.1f}" fill="{T["muted"]}" font-size="10" text-anchor="{anchor}">avg {base * 100:.1f}%</text>'
+            f'<text x="{cx}" y="{cy - 6}" fill="{T["text"]}" font-size="38" font-weight="300" text-anchor="middle">{rate * 100:.1f}%</text>'
+            f'<text x="{cx}" y="{cy + 14}" fill="{T["muted"]}" font-size="11" text-anchor="middle">{caption}</text>'
+            f'<text x="{cx - r2 + 4}" y="{cy + 30}" fill="{T["gauge_min"]}" font-size="10" text-anchor="middle">0%</text>'
+            f'<text x="{cx + r2 - 4}" y="{cy + 30}" fill="{T["gauge_min"]}" font-size="10" text-anchor="middle">{int(scale * 100)}%</text></svg>')
 
 
 def dial_svg(p: float) -> str:
@@ -321,31 +341,31 @@ def dial_svg(p: float) -> str:
         x1, y1 = pt(f, r_in)
         x2, y2 = pt(f, r_out)
         lit = f <= frac + 1e-9
-        col = "#FF7A3D" if lit and (major or mid) else ("#B2461B" if lit else ("#8a8a8a" if major else "#3a3a3a"))
+        col = "#FF7A3D" if lit and (major or mid) else ("#B2461B" if lit else (T["tick_major"] if major else T["tick_minor"]))
         out.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{col}" stroke-width="{2 if major else 1.2}" stroke-linecap="round"/>')
     for k in range(0, 11):
         f = k / 10
         x, y = pt(f, 136)
-        out.append(f'<text x="{x:.1f}" y="{y + 3.5:.1f}" fill="#8C8C8C" font-size="10.5" text-anchor="middle">{k * 10}%</text>')
+        out.append(f'<text x="{x:.1f}" y="{y + 3.5:.1f}" fill="{T["muted"]}" font-size="10.5" text-anchor="middle">{k * 10}%</text>')
     r = 118
     sx, sy = pt(0, r)
     ex, ey = pt(1, r)
-    out.append(f'<path d="M{sx:.1f} {sy:.1f} A{r} {r} 0 1 1 {ex:.1f} {ey:.1f}" fill="none" stroke="#1d1d1d" stroke-width="10" stroke-linecap="round"/>')
+    out.append(f'<path d="M{sx:.1f} {sy:.1f} A{r} {r} 0 1 1 {ex:.1f} {ey:.1f}" fill="none" stroke="{T["track"]}" stroke-width="10" stroke-linecap="round"/>')
     if frac > 0.002:
         px, py = pt(frac, r)
         large = 1 if SW * frac > 180 else 0
         out.append(f'<path d="M{sx:.1f} {sy:.1f} A{r} {r} 0 {large} 1 {px:.1f} {py:.1f}" fill="none" stroke="url(#pg)" stroke-width="10" stroke-linecap="round" filter="url(#dg)"/>')
-        out.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="6.5" fill="#FF4A1A" stroke="#0B0B0C" stroke-width="2.5" filter="url(#dg)"/>')
+        out.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="6.5" fill="#FF4A1A" stroke="{T["dot_stroke"]}" stroke-width="2.5" filter="url(#dg)"/>')
     # threshold = solid white tick, baseline = dashed peach tick
     tx1, ty1 = pt(P.THRESHOLD / S, 96)
     tx2, ty2 = pt(P.THRESHOLD / S, 132)
-    out.append(f'<line x1="{tx1:.1f}" y1="{ty1:.1f}" x2="{tx2:.1f}" y2="{ty2:.1f}" stroke="#F5F5F5" stroke-width="2.2" stroke-linecap="round"/>')
+    out.append(f'<line x1="{tx1:.1f}" y1="{ty1:.1f}" x2="{tx2:.1f}" y2="{ty2:.1f}" stroke="{T["thr"]}" stroke-width="2.2" stroke-linecap="round"/>')
     bx1, by1 = pt(P.BASE_RATE / S, 104)
     bx2, by2 = pt(P.BASE_RATE / S, 124)
-    out.append(f'<line x1="{bx1:.1f}" y1="{by1:.1f}" x2="{bx2:.1f}" y2="{by2:.1f}" stroke="#FFB38A" stroke-width="1.6" stroke-dasharray="3 3"/>')
-    out.append(f'<text x="{cx}" y="{cy + 6}" fill="#F5F5F5" font-size="68" font-weight="300" text-anchor="middle" letter-spacing="-2">{p * 100:.1f}<tspan font-size="30" fill="#8C8C8C">%</tspan></text>')
-    out.append(f'<text x="{cx}" y="{cy + 34}" fill="#8C8C8C" font-size="13" text-anchor="middle">chance this customer buys</text>')
-    out.append(f'<text x="{cx}" y="{cy + 132}" fill="#555" font-size="10.5" text-anchor="middle">dial scale 0–100%</text>')
+    out.append(f'<line x1="{bx1:.1f}" y1="{by1:.1f}" x2="{bx2:.1f}" y2="{by2:.1f}" stroke="{T["base_line"]}" stroke-width="1.6" stroke-dasharray="3 3"/>')
+    out.append(f'<text x="{cx}" y="{cy + 6}" fill="{T["text"]}" font-size="68" font-weight="300" text-anchor="middle" letter-spacing="-2">{p * 100:.1f}<tspan font-size="30" fill="{T["muted"]}">%</tspan></text>')
+    out.append(f'<text x="{cx}" y="{cy + 34}" fill="{T["muted"]}" font-size="13" text-anchor="middle">chance this customer buys</text>')
+    out.append(f'<text x="{cx}" y="{cy + 132}" fill="{T["note"]}" font-size="10.5" text-anchor="middle">dial scale 0–100%</text>')
     out.append("</svg>")
     return "".join(out)
 
@@ -357,6 +377,7 @@ def sidebar_filters() -> pd.DataFrame:
             f'<div class="logo"><span class="mark">{I_LOGO}</span>'
             '<div>Cross-Sell Insights<small>Vehicle insurance</small></div></div>'
             '<div class="pill-top"><i></i>Why customers say yes</div>', unsafe_allow_html=True)
+        st.toggle("Light", key="theme_light")
         st.markdown(f'<div class="sec"><span class="chip">{I_PEOPLE}</span>CUSTOMER FILTERS</div>', unsafe_allow_html=True)
         st.multiselect("Gender", ["Female", "Male"], key="f_gender")
         st.slider("Age range", 20, 85, key="f_age")
@@ -504,17 +525,17 @@ def tiles(d: pd.DataFrame):
             if n >= MIN_N and (best is None or r > best[0]):
                 best = (r, n, pl, dl)
             txt = "⚠ few customers" if 0 < n < MIN_N else ("no customers" if n == 0 else f"<b style='font-size:24px;font-weight:300'>{r * 100:.1f}%</b><br><span style='font-size:11px'>{n:,} customers</span>")
-            ann.append(dict(x=ci, y=ri, text=txt, showarrow=False, font=dict(color="#F5F5F5" if n >= MIN_N else "#8C8C8C", size=12)))
+            ann.append(dict(x=ci, y=ri, text=txt, showarrow=False, font=dict(color=T["text"] if n >= MIN_N else T["muted"], size=12)))
         z.append(zr)
         cd.append(cr)
     zmax = np.nanmax(np.array(z, dtype=float)) if np.isfinite(np.array(z, dtype=float)).any() else 1
     fig = go.Figure(go.Heatmap(z=z, x=[c[1] for c in colsd], y=[r[1] for r in rows], customdata=cd, xgap=8, ygap=8, zmin=0, zmax=max(zmax, 1),
-                               colorscale=[[0, "#1B1B1B"], [0.12, "#3a1708"], [0.5, "#C44D0A"], [1, "#FF4A1A"]], showscale=False,
+                               colorscale=T["heat"], showscale=False,
                                hovertemplate=HOVER.replace("%{customdata[2]}", "%{customdata[2]}")))
     base_layout(fig, h=300, l=4, r=4, t=4, b=4)
     fig.update_layout(annotations=ann)
-    fig.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(size=12, color="#CFCFCF"))
-    fig.update_xaxes(side="top", showgrid=False, tickfont=dict(size=12, color="#CFCFCF"))
+    fig.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(size=12, color=T["text2"]))
+    fig.update_xaxes(side="top", showgrid=False, tickfont=dict(size=12, color=T["text2"]))
     if best:
         msg = f"Best combination: <b>{best[2].lower()} + {best[3].lower()}</b> at <b>{best[0] * 100:.1f}%</b> ({best[1]:,} customers)."
     else:
@@ -662,7 +683,7 @@ def tab_predict():
         card_head("Purchase probability", "Calibrated XGBoost · ROC-AUC 0.855")
         st.markdown(
             f'<div class="res-wrap">{dial_svg(p)}'
-            '<div class="legend"><span><span style="color:#F5F5F5">▌</span> cut-off 12.97% (likely buyer above)</span>'
+            f'<div class="legend"><span><span style="color:{T["legend_mark"]}">▌</span> cut-off 12.97% (likely buyer above)</span>'
             '<span><span style="color:#FFB38A">┆</span> average customer 12.26%</span></div>'
             f'<div style="margin-top:14px"><span class="verdict {chip[0]}">{chip[1]} · {"Likely buyer" if likely else "Unlikely buyer"}</span></div>'
             f'<div class="ctx"><b>{p / P.BASE_RATE:.1f}×</b> the average customer</div>'
