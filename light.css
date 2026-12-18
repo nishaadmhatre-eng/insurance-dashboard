@@ -28,3 +28,6 @@
 [data-testid="stSlider"] [data-testid="stSliderTickBar"] p{ color:#7A6455 !important; }
 /* slider rail: keep it visible on peach */
 [data-testid="stSlider"] [role="group"] > div > div:first-child{ filter:none !important; outline:1px solid rgba(120,50,15,.22); border-radius:2px; }
+/* flipped KPI card: the arrow button turns cream, so the arrow must be orange (it was white-on-cream) */
+.kf-back .go{ box-shadow:0 6px 16px -4px rgba(120,50,15,.35); }
+.kf-back .go svg, .kf-back .go svg *{ stroke:#CC310D !important; }
