@@ -806,6 +806,15 @@ THEME_JS = r"""
   var p = window.parent, mode = "__MODE__";
   var code = '(' + function (mode) {
     try {
+      var root = document.documentElement;
+      if (!window.__xsFade) {
+        window.__xsFade = true;
+        document.addEventListener('click', function (e) {
+          var l = e.target && e.target.closest && e.target.closest('.st-key-theme_light label');
+          if (l) { root.classList.add('xs-fading'); setTimeout(function () { root.classList.remove('xs-fading'); }, 2500); }
+        }, true);
+      }
+      root.classList.remove('xs-fading');
       var ls = window.localStorage, ss = window.sessionStorage;
       var first = !ss.getItem('xs_theme_checked');
       ss.setItem('xs_theme_checked', '1');

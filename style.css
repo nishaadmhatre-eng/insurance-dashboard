@@ -477,3 +477,20 @@ table.mi td{ border-bottom:1px solid var(--line) !important; }
 @media (prefers-reduced-motion:reduce){
   .st-key-theme_light [data-testid="stCheckbox"] label::before, .st-key-theme_light [data-testid="stCheckbox"] label::after{ transition:none; }
 }
+
+/* ===== Motion: soft entrance + tab-switch fade (opacity/short rise only; layout is never affected) ===== */
+@keyframes xs-fade{ from{ opacity:0; } to{ opacity:1; } }
+@keyframes xs-rise{ from{ opacity:0; transform:translateY(8px); } to{ opacity:1; transform:none; } }
+/* first open: the sidebar and the page area ease in once (these nodes persist across tab switches, so they do not replay) */
+[data-testid="stSidebar"], [data-testid="stMain"] .block-container{ animation:xs-fade .7s ease-out backwards; }
+/* every tab switch re-creates the cards, so they fade/rise in again; "backwards" = no leftover transform, hover effects stay intact */
+.minibar, .empty, [class*="st-key-card_"]{ animation:xs-rise .45s cubic-bezier(.2,.7,.2,1) backwards; }
+.kpi{ animation:xs-fade .5s ease-out backwards; }
+/* light/dark switch: content dips out and back in while the colours swap; background colour glides */
+.stApp{ transition:background-color .35s ease; }
+[data-testid="stMain"] .block-container, [data-testid="stSidebar"]{ transition:opacity .35s ease; }
+html.xs-fading [data-testid="stMain"] .block-container, html.xs-fading [data-testid="stSidebar"]{ opacity:0; transition:opacity .15s ease; }
+@media (prefers-reduced-motion:reduce){
+  [data-testid="stSidebar"], [data-testid="stMain"] .block-container, .minibar, .empty, [class*="st-key-card_"], .kpi{ animation:none !important; }
+  .stApp, [data-testid="stMain"] .block-container, [data-testid="stSidebar"]{ transition:none !important; }
+}
