@@ -478,14 +478,19 @@ table.mi td{ border-bottom:1px solid var(--line) !important; }
   .st-key-theme_light [data-testid="stCheckbox"] label::before, .st-key-theme_light [data-testid="stCheckbox"] label::after{ transition:none; }
 }
 
-/* ===== Motion: soft entrance + tab-switch fade (opacity/short rise only; layout is never affected) ===== */
+/* ===== Motion: staggered entrance + calm tab switching (opacity/short rise only; layout is never affected) ===== */
 @keyframes xs-fade{ from{ opacity:0; } to{ opacity:1; } }
-@keyframes xs-rise{ from{ opacity:0; transform:translateY(8px); } to{ opacity:1; transform:none; } }
+@keyframes xs-rise{ from{ opacity:0; transform:translate3d(0,14px,0); } to{ opacity:1; transform:none; } }
 /* first open: the sidebar and the page area ease in once (these nodes persist across tab switches, so they do not replay) */
-[data-testid="stSidebar"], [data-testid="stMain"] .block-container{ animation:xs-fade .7s ease-out backwards; }
-/* every tab switch re-creates the cards, so they fade/rise in again; "backwards" = no leftover transform, hover effects stay intact */
-.minibar, .empty, [class*="st-key-card_"]{ animation:xs-rise .45s cubic-bezier(.2,.7,.2,1) backwards; }
-.kpi{ animation:xs-fade .5s ease-out backwards; }
+[data-testid="stSidebar"], [data-testid="stMain"] .block-container{ animation:xs-fade .8s ease-out backwards; }
+/* every tab switch re-creates the cards, so they rise in one after another; "backwards" = no leftover transform, hover effects stay intact */
+.minibar, .empty, [class*="st-key-card_"]{ animation:xs-rise .65s cubic-bezier(.22,.8,.24,1) backwards; animation-delay:.18s; }
+.minibar, .empty{ animation-delay:0s; }
+.kpi{ animation:xs-fade .6s ease-out backwards; animation-delay:.08s; }
+[data-testid="stColumn"]:nth-child(2) [class*="st-key-card_"]{ animation-delay:.28s; }
+/* while Streamlit re-runs, keep the current content fully visible (default is a grey 33% dim, which looks like lag) and hide the grey loading placeholders */
+[data-testid="stMain"] [data-stale="true"], [data-testid="stSidebar"] [data-stale="true"]{ opacity:1 !important; transition:none !important; }
+[data-testid="stSkeleton"], [data-testid="stPendingSkeleton"], [data-testid="stAppSkeleton"]{ opacity:0 !important; animation:none !important; }
 /* light/dark switch: content dips out and back in while the colours swap; background colour glides */
 .stApp{ transition:background-color .35s ease; }
 [data-testid="stMain"] .block-container, [data-testid="stSidebar"]{ transition:opacity .35s ease; }
