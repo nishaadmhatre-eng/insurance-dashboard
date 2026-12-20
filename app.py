@@ -62,9 +62,11 @@ def _theme_changed():
 
 
 _css = (HERE / "style.css").read_text()
-if LIGHT and (HERE / "light.css").exists():
-    _css += "\n" + (HERE / "light.css").read_text()  # injected after style.css -> overrides the colour variables
-st.markdown(f"<style>{_css}</style>", unsafe_allow_html=True)
+if (HERE / "light.css").exists():
+    _css += "\n" + (HERE / "light.css").read_text()  # always loaded; only active under html.xs-light (see THEME_JS) or the marker below
+st.markdown(f"<style>{_css}</style>", unsafe_allow_html=True)  # identical on every run -> never re-parsed
+# tiny hidden marker (separate element so the big stylesheet above never changes): "light is on" from the very first paint
+st.markdown(f'<div class="xs-py-marker{" xs-py-light" if LIGHT else ""}" hidden></div>', unsafe_allow_html=True)
 
 
 # ------------------------------------------------------------------ data
@@ -811,10 +813,26 @@ THEME_JS = r"""
         window.__xsFade = true;
         document.addEventListener('click', function (e) {
           var l = e.target && e.target.closest && e.target.closest('.st-key-theme_light label');
-          if (l) { root.classList.add('xs-fading'); setTimeout(function () { root.classList.remove('xs-fading'); }, 2500); }
+          if (!l) return;
+          // switch the colours right now; the server re-run confirms it a moment later
+          setTimeout(function () {
+            var inp = document.querySelector('.st-key-theme_light input');
+            if (!inp) return;
+            var on = inp.checked;
+            var swap = function () {
+              root.classList.toggle('xs-light', on);
+              root.classList.toggle('xs-dark', !on);
+              // charts/dials are drawn by the server, so hide them until the fresh (re-coloured) ones arrive
+              root.classList.add('xs-fading');
+              setTimeout(function () { root.classList.remove('xs-fading'); }, 6000);
+            };
+            var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            if (document.startViewTransition && !calm) { document.startViewTransition(swap); } else { swap(); }
+          }, 40);
         }, true);
       }
-      root.classList.remove('xs-fading');
+      root.classList.remove('xs-fading', 'xs-dark');
+      root.classList.toggle('xs-light', mode === 'light');
       var ls = window.localStorage, ss = window.sessionStorage;
       var first = !ss.getItem('xs_theme_checked');
       ss.setItem('xs_theme_checked', '1');

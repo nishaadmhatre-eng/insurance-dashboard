@@ -1,33 +1,31 @@
-/* Light (peach) theme. Injected AFTER style.css only when light mode is on; it just re-points the colour variables. */
-:root{
+/* Light (peach) theme. Always loaded, but only active when <html> has .xs-light (set instantly by the toggle) or the server
+   marked the page light (.xs-py-light) and the user has not just switched back to dark (.xs-dark). */
+html.xs-light, html:has(.xs-py-light):not(.xs-dark){
   color-scheme:light;
   --page:#FFEADB; --card-a:#FFF7F0; --card-b:#FFEDE0; --line:rgba(120,50,15,.12);
   --text:#2A1A12; --muted:#7A6455; --strong:#1A0F0A;
   --r1:#AE2F06; --r2:#C0350A; --deep:#FFD7C2; --btn:#CC310D;
   --pos:#15803D; --pos-bg:#D7F3DF; --neg:#C62828; --neg-bg:#FBD9D3; --up:#C93A0B;
-  --scroll:#E3B79C; --side-bg:linear-gradient(180deg,#FFE3D0,#FFD6BD); --pilltop-base:#FFF1E6; --chip-bg:#FFE9DA; --panel:#FFF1E6;
+  --scroll:#E3B79C; --side-a:#FFE3D0; --side-b:#FFD6BD; --pilltop-base:#FFF1E6; --chip-bg:#FFE9DA; --panel:#FFF1E6;
   --input-bg:#FFF9F4; --input-line:rgba(120,50,15,.18); --label:#5C463A;
   --ghost-bg:rgba(120,50,15,.04); --ghost-line:rgba(120,50,15,.22); --ghost-hover:rgba(255,74,26,.10);
-  --promo-bg:linear-gradient(180deg,#FFF6EE,#FFE6D5); --promo-btn:#FFF9F4; --promo-p:#5C463A;
+  --promo-a:#FFF6EE; --promo-b:#FFE6D5; --promo-btn:#FFF9F4; --promo-p:#5C463A;
   --promo-shadow:0 18px 40px -22px rgba(231,59,19,.45);
-  --promo-glow:radial-gradient(ellipse at 50% 120%, rgba(255,110,40,.28), transparent 65%);
+  --promo-ga:.28;
   --t2:#4A372B; --t3:#3A2A20; --kpi-sub:#3A2A20; --tab-hover:#3A2A20; --mi-text:#4A372B; --chip-ic:#8A5A3E;
   --chip-soft:rgba(120,50,15,.06); --chip-line:rgba(120,50,15,.18); --stat-bg:rgba(255,255,255,.45);
   --flat-fg:#5C463A; --flat-bg:#F3DCCB; --vlow-fg:#5C463A; --vlow-bg:#F3DCCB; --vlow-line:#D9B9A3; --warn-fg:#9A4A10;
   --exp-bg:#FFF3EA; --step-bg:#FFE9DA; --step-fg:#4A372B;
   --card-shadow:0 16px 36px -16px rgba(231,59,19,.38), inset 0 -22px 40px -32px rgba(255,90,30,.35);
   --card-shadow-hover:0 20px 48px -16px rgba(231,59,19,.55), inset 0 -26px 46px -28px rgba(255,100,40,.5);
-  --glow-bg:radial-gradient(ellipse at 50% 120%, rgba(255,90,30,.20), transparent 62%);
-  --glow-bg-hover:radial-gradient(ellipse at 50% 120%, rgba(255,90,30,.30), transparent 64%);
+  --glow-a:.20;
+  --glow-h:.30;
   --tip-bg:#FFF6EE; --tip-fg:#2A1A12; --tip-shadow:0 10px 30px rgba(120,50,15,.28);
   --side-shadow:0 0 40px rgba(120,50,15,.35), 0 0 30px -6px rgba(255,90,30,.35);
 }
-/* small literals that style.css could not variable-ise */
-.stApp [data-testid="stWidgetLabel"] [data-testid="stTooltipIcon"] svg{ color:#8A7160; }
-[data-testid="stSelectbox"] input::placeholder, [data-testid="stMultiSelect"] input::placeholder{ color:#7A6455 !important; -webkit-text-fill-color:#7A6455 !important; }
-[data-testid="stSlider"] [data-testid="stSliderTickBar"] p{ color:#7A6455 !important; }
-/* slider rail: keep it visible on peach */
-[data-testid="stSlider"] [role="group"] > div > div:first-child{ filter:none !important; outline:1px solid rgba(120,50,15,.22); border-radius:2px; }
-/* flipped KPI card: the arrow button turns cream, so the arrow must be orange (it was white-on-cream) */
-.kf-back .go{ box-shadow:0 6px 16px -4px rgba(120,50,15,.35); }
-.kf-back .go svg, .kf-back .go svg *{ stroke:#CC310D !important; }
+html.xs-light .stApp [data-testid="stWidgetLabel"] [data-testid="stTooltipIcon"] svg, html:has(.xs-py-light):not(.xs-dark) .stApp [data-testid="stWidgetLabel"] [data-testid="stTooltipIcon"] svg{ color:#8A7160; }
+html.xs-light [data-testid="stSelectbox"] input::placeholder, html:has(.xs-py-light):not(.xs-dark) [data-testid="stSelectbox"] input::placeholder, html.xs-light [data-testid="stMultiSelect"] input::placeholder, html:has(.xs-py-light):not(.xs-dark) [data-testid="stMultiSelect"] input::placeholder{ color:#7A6455 !important; -webkit-text-fill-color:#7A6455 !important; }
+html.xs-light [data-testid="stSlider"] [data-testid="stSliderTickBar"] p, html:has(.xs-py-light):not(.xs-dark) [data-testid="stSlider"] [data-testid="stSliderTickBar"] p{ color:#7A6455 !important; }
+html.xs-light [data-testid="stSlider"] [role="group"] > div > div:first-child, html:has(.xs-py-light):not(.xs-dark) [data-testid="stSlider"] [role="group"] > div > div:first-child{ filter:none !important; outline:1px solid rgba(120,50,15,.22); border-radius:2px; }
+html.xs-light .kf-back .go, html:has(.xs-py-light):not(.xs-dark) .kf-back .go{ box-shadow:0 6px 16px -4px rgba(120,50,15,.35); }
+html.xs-light .kf-back .go svg, html:has(.xs-py-light):not(.xs-dark) .kf-back .go svg, html.xs-light .kf-back .go svg *, html:has(.xs-py-light):not(.xs-dark) .kf-back .go svg *{ stroke:#CC310D !important; }

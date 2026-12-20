@@ -7,19 +7,19 @@
   --r1:#FFB38A; --r2:#FF7A3D; --r3:#FF4A1A; --r4:#C44D0A; --r5:#6B2208;
   /* theme tokens (dark = default; light.css overrides these) */
   --frame-bg:linear-gradient(135deg,#FFC4A3 0%,#FF8A55 38%,#FFB48C 70%,#FFD2B8 100%);
-  --scroll:#2a2a2a; --side-bg:linear-gradient(180deg,#0D0D0E,#080809); --pilltop-base:#151515; --chip-bg:#171717; --panel:#121212;
+  --scroll:#2a2a2a; --side-a:#0D0D0E; --side-b:#080809; --side-bg:linear-gradient(180deg,var(--side-a),var(--side-b)); --pilltop-base:#151515; --chip-bg:#171717; --panel:#121212;
   --input-bg:#111; --input-line:rgba(255,255,255,.09); --label:#B9B9B9;
   --ghost-bg:rgba(255,255,255,.03); --ghost-line:rgba(255,255,255,.14); --ghost-hover:rgba(255,74,26,.08);
-  --promo-bg:linear-gradient(180deg,#171717,#0E0E0E); --promo-btn:#0D0D0D; --promo-p:#B3B3B3; --promo-shadow:0 18px 50px -20px rgba(255,74,26,.55);
-  --promo-glow:radial-gradient(ellipse at 50% 120%, rgba(255,90,30,.40), transparent 65%);
+  --promo-a:#171717; --promo-b:#0E0E0E; --promo-bg:linear-gradient(180deg,var(--promo-a),var(--promo-b)); --promo-btn:#0D0D0D; --promo-p:#B3B3B3; --promo-shadow:0 18px 50px -20px rgba(255,74,26,.55);
+  --promo-ga:.40; --promo-glow:radial-gradient(ellipse at 50% 120%, rgba(255,90,30,var(--promo-ga)), transparent 65%);
   --t2:#cfcfcf; --t3:#e8e8e8; --kpi-sub:#E4E4E4; --tab-hover:#ddd; --mi-text:#d6d6d6; --chip-ic:#d5d5d5; --strong:#fff;
   --chip-soft:rgba(255,255,255,.04); --chip-line:rgba(255,255,255,.12); --stat-bg:rgba(255,255,255,.025);
   --flat-fg:#aaa; --flat-bg:#1b1b1b; --up:#ff5a3c; --vlow-fg:#c9c9c9; --vlow-bg:#1d1d1d; --vlow-line:#3a3a3a; --warn-fg:#ffcfa8;
   --exp-bg:#101010; --step-bg:#1b1b1b; --step-fg:#ddd;
   --card-shadow:0 18px 50px -18px rgba(255,74,26,.45), inset 0 -22px 40px -30px rgba(255,90,30,.55);
   --card-shadow-hover:0 22px 60px -16px rgba(255,74,26,.7), inset 0 -26px 46px -28px rgba(255,100,40,.75);
-  --glow-bg:radial-gradient(ellipse at 50% 120%, rgba(255,90,30,.28), transparent 62%);
-  --glow-bg-hover:radial-gradient(ellipse at 50% 120%, rgba(255,90,30,.40), transparent 64%);
+  --glow-a:.28; --glow-bg:radial-gradient(ellipse at 50% 120%, rgba(255,90,30,var(--glow-a)), transparent 62%);
+  --glow-h:.40; --glow-bg-hover:radial-gradient(ellipse at 50% 120%, rgba(255,90,30,var(--glow-h)), transparent 64%);
   --tip-bg:#1b1b1b; --tip-fg:#f5f5f5; --tip-shadow:0 10px 30px rgba(0,0,0,.7);
   --side-shadow:0 0 50px rgba(0,0,0,.85), 0 0 30px -6px rgba(255,90,30,.4);
 }
@@ -492,10 +492,16 @@ table.mi td{ border-bottom:1px solid var(--line) !important; }
 [data-testid="stMain"] [data-stale="true"], [data-testid="stSidebar"] [data-stale="true"]{ opacity:1 !important; transition:none !important; }
 [data-testid="stSkeleton"], [data-testid="stPendingSkeleton"], [data-testid="stAppSkeleton"]{ opacity:0 !important; animation:none !important; }
 /* light/dark switch: content dips out and back in while the colours swap; background colour glides */
-.stApp{ transition:background-color .35s ease; }
-[data-testid="stMain"] .block-container, [data-testid="stSidebar"]{ transition:opacity .35s ease; }
-html.xs-fading [data-testid="stMain"] .block-container, html.xs-fading [data-testid="stSidebar"]{ opacity:0; transition:opacity .15s ease; }
 @media (prefers-reduced-motion:reduce){
   [data-testid="stSidebar"], [data-testid="stMain"] .block-container, .minibar, .empty, [class*="st-key-card_"], .kpi{ animation:none !important; }
-  .stApp, [data-testid="stMain"] .block-container, [data-testid="stSidebar"]{ transition:none !important; }
+}
+
+/* ===== Smooth light/dark: the browser cross-fades the whole page (View Transitions API; falls back to an instant swap) ===== */
+::view-transition-group(root){ animation-duration:.5s; animation-timing-function:ease; }
+html.xs-fading [data-testid="stPlotlyChart"], html.xs-fading .gauge-wrap, html.xs-fading .res-wrap svg{ opacity:0; }
+[data-testid="stPlotlyChart"], .gauge-wrap, .res-wrap svg{ transition:opacity .45s ease; }
+[data-testid="stElementContainer"]:has(.xs-py-marker){ display:none !important; }
+@media (prefers-reduced-motion:reduce){
+  ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root){ animation:none !important; }
+  [data-testid="stPlotlyChart"], .gauge-wrap, .res-wrap svg{ transition:none !important; }
 }
