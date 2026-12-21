@@ -564,3 +564,13 @@ html.xs-fading [data-testid="stPlotlyChart"], html.xs-fading .gauge-wrap, html.x
   .stApp:has([data-testid="stExpandSidebarButton"]) .topbar{ padding-left:52px; }
 }
 @media (prefers-reduced-motion:reduce){ [data-testid="stSidebar"], [data-testid="stExpandSidebarButton"], [data-testid="stMain"] .block-container > [data-testid="stVerticalBlock"]{ transition:none !important; animation:none !important; } }
+
+/* ===== Profile links (GitHub / LinkedIn) in the free space above the sidebar brand ===== */
+[data-testid="stSidebar"] [data-testid="stElementContainer"]:has(.sb-social){ position:absolute; top:14px; left:16px; z-index:6; margin:0 !important; width:auto !important; }
+.sb-social{ display:flex; gap:8px; }
+.sb-social a{ width:34px; height:34px; border-radius:50%; display:grid; place-items:center; color:var(--t2) !important; text-decoration:none !important;
+  background:var(--chip-bg); border:1px solid var(--line); box-shadow:0 0 0 0 rgba(255,90,30,0); transition:transform .25s cubic-bezier(.22,.8,.24,1), background .25s, color .25s, border-color .25s, box-shadow .25s; }
+.sb-social a:hover, .sb-social a:focus-visible{ transform:translateY(-2px); background:var(--btn); color:#fff !important; border-color:rgba(255,190,150,.55); box-shadow:0 8px 18px -6px rgba(231,59,19,.7); outline:none; }
+.sb-social a:active{ transform:translateY(0) scale(.94); }
+.sb-social svg{ display:block; }
+@media (prefers-reduced-motion:reduce){ .sb-social a{ transition:none; } }
