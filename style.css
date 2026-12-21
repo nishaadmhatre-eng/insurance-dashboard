@@ -547,13 +547,20 @@ html.xs-fading [data-testid="stPlotlyChart"], html.xs-fading .gauge-wrap, html.x
 }
 
 @media (min-width:821px){
-  /* the page area takes the freed space: the sidebar slides out by margin so the main column glides wider */
-  [data-testid="stSidebar"]{ transition:margin-left .45s cubic-bezier(.4,0,.2,1), visibility 0s linear 0s !important; }
+  /* The page area snaps to its new width ONCE (charts redraw once, not on every frame); the sidebar slides on the GPU (transform) and
+     the content fades in over the change, so the whole move reads as one smooth motion. */
+  @keyframes sb-out{ from{ transform:translateX(310px); opacity:1; } to{ transform:none; opacity:.6; } }
+  @keyframes sb-in{ from{ transform:translateX(-310px); opacity:.6; } to{ transform:none; opacity:1; } }
+  @keyframes pg-a{ from{ opacity:.3; } to{ opacity:1; } }
+  @keyframes pg-b{ from{ opacity:.3; } to{ opacity:1; } }
+  [data-testid="stSidebar"]{ position:relative; z-index:20; will-change:transform; }
+  [data-testid="stSidebar"][data-collapsed="false"]{ animation:sb-in .42s cubic-bezier(.22,.8,.24,1), xs-fade .6s ease-out backwards; }
   [data-testid="stSidebar"][data-collapsed="true"]{
-    transform:none !important; margin-left:-310px; visibility:hidden; border-right-color:transparent;
-    transition:margin-left .45s cubic-bezier(.4,0,.2,1), visibility 0s linear .45s !important; }
+    margin-left:-310px; visibility:hidden; border-right-color:transparent; transition:visibility 0s linear .42s;
+    animation:sb-out .42s cubic-bezier(.4,0,.2,1); }
+  .stApp:has([data-testid="stSidebar"][data-collapsed="true"]) [data-testid="stMain"] .block-container > [data-testid="stVerticalBlock"]{ animation:pg-a .5s ease-out; }
+  .stApp:has([data-testid="stSidebar"][data-collapsed="false"]) [data-testid="stMain"] .block-container > [data-testid="stVerticalBlock"]{ animation:pg-b .5s ease-out; }
   [data-testid="stExpandSidebarButton"]{ animation:xs-fade .4s ease .2s backwards; }
-  .topbar{ transition:padding-left .45s cubic-bezier(.4,0,.2,1); }
   .stApp:has([data-testid="stExpandSidebarButton"]) .topbar{ padding-left:52px; }
 }
-@media (prefers-reduced-motion:reduce){ [data-testid="stSidebar"], .topbar, [data-testid="stExpandSidebarButton"]{ transition:none !important; animation:none !important; } }
+@media (prefers-reduced-motion:reduce){ [data-testid="stSidebar"], [data-testid="stExpandSidebarButton"], [data-testid="stMain"] .block-container > [data-testid="stVerticalBlock"]{ transition:none !important; animation:none !important; } }
