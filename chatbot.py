@@ -11,6 +11,7 @@ import json
 import os
 import re
 import threading
+import time
 
 import numpy as np
 import pandas as pd
@@ -217,9 +218,9 @@ def _msg(r) -> str:
         return r.text[:160] if getattr(r, "text", None) else ""
 
 
-def _post(url: str, headers: dict, body: dict) -> dict:
+def _post(url: str, headers: dict, body: dict, timeout: float = TIMEOUT) -> dict:
     try:
-        r = requests.post(url, headers=headers, json=body, timeout=TIMEOUT)
+        r = requests.post(url, headers=headers, json=body, timeout=timeout)
     except requests.Timeout as e:
         raise ChatError("The assistant took too long to answer.", "timeout") from e
     except requests.RequestException as e:
@@ -263,32 +264,95 @@ def _sys_prompt(facts: str, opts: dict | None) -> str:
     return base + "\n\nFACTS\n" + facts
 
 
-_MODEL_CACHE: dict = {}
+_MODEL_CACHE: dict = {}   # (url, key tail) -> (ranked model names, timestamp)
+_GOOD_MODEL: dict = {}    # (url, key tail) -> model that last answered successfully
+TRY_TIMEOUT = 20          # seconds per model before the next one is tried
+_BAD = ("embed", "image", "tts", "audio", "live", "veo", "imagen", "robotics", "computer-use", "vision", "aqa", "learnlm", "gemma", "deep-research")
 
 
-def _discover_model(prov: dict) -> str:
-    """Ask the API which models this key can use and pick a fast one (model names change often)."""
-    ck = (prov["url"], prov["key"][-8:])
-    hit = _MODEL_CACHE.get(ck)
+def _ck(prov: dict) -> tuple:
+    return (prov["url"], prov["key"][-8:])
+
+
+def _ranked_models(prov: dict) -> list[str]:
+    """Models this key can use, fastest-looking first (names change often, so ask the API instead of hard-coding)."""
+    hit = _MODEL_CACHE.get(_ck(prov))
     if hit and dt.datetime.now().timestamp() - hit[1] < 6 * 3600:
         return hit[0]
-    pick = DEFAULT_MODELS["vertex" if prov["kind"] == "vertex" else "gemini"]
+    names: list[str] = []
     try:
         r = requests.get(f"{prov['url'].rstrip('/')}/models", params={"pageSize": 200}, headers={"x-goog-api-key": prov["key"]}, timeout=15)
         names = [m["name"].split("/")[-1] for m in r.json().get("models", []) if "generateContent" in m.get("supportedGenerationMethods", [])]
-        bad = ("embed", "image", "tts", "audio", "live", "veo", "imagen", "robotics", "computer-use", "vision", "aqa", "learnlm", "gemma", "deep-research", "preview-")
-        names = [n for n in names if not any(b in n for b in bad)]
-        for pref in ("helium", "flash-lite", "flash", "hydrogen", "pro"):
-            c = sorted(n for n in names if pref in n)
-            if c:
-                pick = c[-1] if "latest" not in " ".join(c) else next(n for n in c if "latest" in n)
-                break
-        else:
-            pick = names[0] if names else pick
+        names = [n for n in names if not any(b in n for b in _BAD)]
     except Exception:
         pass
-    _MODEL_CACHE[ck] = (pick, dt.datetime.now().timestamp())
-    return pick
+    ranked: list[str] = []
+    for pref in ("flash-lite", "helium", "flash", "hydrogen", "lite", "pro"):
+        ranked += sorted((n for n in names if pref in n and n not in ranked), key=lambda n: ("latest" not in n, "preview" in n, n))
+    ranked += [n for n in names if n not in ranked]
+    if not ranked:
+        ranked = [DEFAULT_MODELS["vertex" if prov["kind"] == "vertex" else "gemini"]]
+    else:
+        _MODEL_CACHE[_ck(prov)] = (ranked, dt.datetime.now().timestamp())
+    return ranked
+
+
+def _gemini_call(prov: dict, model: str, body: dict, timeout: float) -> dict:
+    url = f"{prov['url'].rstrip('/')}/models/{model}:generateContent"
+    hdr = {"x-goog-api-key": prov["key"]}
+    gen = body["generationConfig"]
+    try:  # ask for light "thinking" so answers come back fast; models that don't know the field answer 400, so retry without it
+        return _post(url, hdr, {**body, "generationConfig": {**gen, "thinkingConfig": {"thinkingLevel": "low"}}}, timeout)
+    except ChatError as e:
+        if not e.detail.startswith("HTTP 400"):
+            raise
+        return _post(url, hdr, body, timeout)
+
+
+def _gemini_ask(prov: dict, body: dict) -> dict:
+    """Try the configured model, or the best few discovered ones, until one answers in time."""
+    if prov.get("model"):
+        return _gemini_call(prov, prov["model"], body, TIMEOUT)
+    good = _GOOD_MODEL.get(_ck(prov))
+    cands = ([good] if good else []) + [m for m in _ranked_models(prov) if m != good][:3 if not good else 2]
+    tried, last = [], None
+    for m in cands:
+        t0 = dt.datetime.now().timestamp()
+        try:
+            try:
+                data = _gemini_call(prov, m, body, TRY_TIMEOUT)
+            except ChatError as e0:
+                if not e0.detail.startswith(("HTTP 503", "HTTP 500")):
+                    raise
+                time.sleep(1.5)  # brief overload: one quick retry on the same model before moving on
+                data = _gemini_call(prov, m, body, TRY_TIMEOUT)
+            _GOOD_MODEL[_ck(prov)] = m
+            return data
+        except ChatError as e:
+            last = e
+            tried.append(f"{m}: {e.detail or 'error'} {dt.datetime.now().timestamp() - t0:.0f}s")
+            if e.detail == "HTTP 429" or e.detail.startswith(("HTTP 401", "HTTP 403")):
+                raise  # another model will not help
+            _GOOD_MODEL.pop(_ck(prov), None)
+    raise ChatError(str(last), "; ".join(tried))
+
+
+def diagnose(prov: dict) -> str:
+    """Typing /diag in the chat runs this: lists what the key can use and times a tiny request on a few models."""
+    if prov["kind"] == "openai":
+        return f"Provider: OpenAI-compatible, model {prov['model']}."
+    ranked = _ranked_models(prov)
+    lines = [f"Provider: {prov['kind']}. Model setting: {prov.get('model') or 'automatic'}.", "Usable models: " + ", ".join(ranked[:12])]
+    body = {"contents": [{"role": "user", "parts": [{"text": "Reply with the single word OK."}]}], "generationConfig": {"maxOutputTokens": 50}}
+    for m in ([prov["model"]] if prov.get("model") else ranked[:3]):
+        t0 = dt.datetime.now().timestamp()
+        try:
+            _gemini_call(prov, m, body, TRY_TIMEOUT)
+            res = "works"
+        except ChatError as e:
+            res = f"failed ({e.detail or e})"
+        lines.append(f"- {m}: {res} in {dt.datetime.now().timestamp() - t0:.1f}s")
+    return "\n".join(lines)
 
 
 def ask_llm(prov: dict, history: list[dict], facts: str, opts: dict | None = None) -> str:
@@ -300,16 +364,7 @@ def ask_llm(prov: dict, history: list[dict], facts: str, opts: dict | None = Non
         gen = {"temperature": 0.2 if as_json else 0.3, "maxOutputTokens": 1200}
         if as_json:
             gen["responseMimeType"] = "application/json"
-        model = prov.get("model") or _discover_model(prov)
-        url = f"{prov['url'].rstrip('/')}/models/{model}:generateContent"
-        hdr = {"x-goog-api-key": prov["key"]}
-        body = {"system_instruction": {"parts": [{"text": sys_prompt}]}, "contents": contents, "generationConfig": gen}
-        try:  # ask for light "thinking" so answers come back fast; older models reject the field, so retry without it
-            data = _post(url, hdr, {**body, "generationConfig": {**gen, "thinkingConfig": {"thinkingLevel": "low"}}})
-        except ChatError as e:
-            if not e.detail.startswith("HTTP 400"):
-                raise
-            data = _post(url, hdr, body)
+        data = _gemini_ask(prov, {"system_instruction": {"parts": [{"text": sys_prompt}]}, "contents": contents, "generationConfig": gen})
         try:
             text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
         except (KeyError, IndexError, TypeError) as e:
@@ -624,6 +679,10 @@ def _panel(d, total, base_rate_all, defaults, model, opts):
         else:
             used = st.session_state.get("chat_used", 0)
             spec, rs = rule_filters(question, opts)
+            if question.strip().lower() == "/diag" and prov:
+                msgs.append({"role": "assistant", "text": diagnose(prov)})
+                log.markdown(_log_html(msgs), unsafe_allow_html=True)
+                return
             looks_like_filter = bool(re.search(_VERBS, question.lower())) and bool(spec or rs)
             if prov and used >= SESSION_CAP:
                 reply = "You've reached the question limit for this visit. Reload the page to start again, or tap one of the suggested questions."
@@ -646,7 +705,7 @@ def _panel(d, total, base_rate_all, defaults, model, opts):
                     if looks_like_filter:  # the plain-language rules can still do it
                         reply, to_apply = _filter_reply(sanitize(spec, opts), rs, defaults)
                     else:
-                        note = f" _(details: {e.detail})_" if e.detail else ""
+                        note = f" (details: {e.detail})" if e.detail else ""
                         reply = f"{e}{note} Here is what I can tell you instead:\n\n" + local_answer(keyword_topic(question) or "rate", facts)
             elif looks_like_filter:
                 reply, to_apply = _filter_reply(sanitize(spec, opts), rs, defaults)
