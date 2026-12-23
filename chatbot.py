@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import json
 import os
 import re
 import threading
@@ -20,17 +21,20 @@ MAX_CHARS = 300          # longest question accepted
 SESSION_CAP = 20         # questions per visitor session that may reach the AI
 DAILY_CAP = 400          # questions per day (all visitors) that may reach the AI - protects a free quota
 HISTORY = 6              # previous messages sent to the AI for context
-TIMEOUT = 20             # seconds
+TIMEOUT = 40             # seconds
 
-DEFAULT_MODELS = {"gemini": "gemini-flash-latest", "openai": "llama-3.3-70b-versatile"}
+DEFAULT_MODELS = {"gemini": "gemini-flash-latest", "vertex": "gemini-2.5-flash", "openai": "llama-3.3-70b-versatile"}
 GROQ_URL = "https://api.groq.com/openai/v1"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
+VERTEX_URL = "https://aiplatform.googleapis.com/v1/publishers/google"  # keys that start with "AQ." (Vertex AI express mode)
 
 CHIPS = [
     ("rate", "What is the response rate?"),
     ("best", "Which groups say yes most?"),
     ("target", "Who should we target first?"),
     ("model", "How does the prediction work?"),
+    ("demo", "Try: young, damaged, not insured"),
+    ("reset", "Reset filters"),
 ]
 
 _fragment = getattr(st, "fragment", None) or getattr(st, "experimental_fragment", None) or (lambda f: f)
@@ -49,11 +53,15 @@ def _secret(name: str, default: str | None = None) -> str | None:
 def _provider() -> dict | None:
     """Pick the first configured provider. Returns None when no key is set (built-in answers only)."""
     model_override = _secret("LLM_MODEL")
-    if _secret("GEMINI_API_KEY"):
-        return dict(kind="gemini", key=_secret("GEMINI_API_KEY"), url=_secret("LLM_BASE_URL", GEMINI_URL),
-                    model=model_override or DEFAULT_MODELS["gemini"])
+    gk = _secret("GEMINI_API_KEY")
+    if gk:
+        gk = gk.strip()
+        kind = (_secret("GEMINI_ENDPOINT") or ("vertex" if gk.startswith("AQ.") else "gemini")).lower()
+        kind = "vertex" if kind.startswith("v") else "gemini"
+        return dict(kind=kind, key=gk, url=_secret("LLM_BASE_URL", VERTEX_URL if kind == "vertex" else GEMINI_URL),
+                    model=model_override or DEFAULT_MODELS[kind])
     if _secret("GROQ_API_KEY"):
-        return dict(kind="openai", key=_secret("GROQ_API_KEY"), url=_secret("LLM_BASE_URL", GROQ_URL),
+        return dict(kind="openai", key=_secret("GROQ_API_KEY").strip(), url=_secret("LLM_BASE_URL", GROQ_URL),
                     model=model_override or DEFAULT_MODELS["openai"])
     if _secret("LLM_API_KEY") and _secret("LLM_BASE_URL"):
         return dict(kind="openai", key=_secret("LLM_API_KEY"), url=_secret("LLM_BASE_URL"),
@@ -197,54 +205,268 @@ SYSTEM = ("You are the assistant inside the 'Cross-Sell Insights' dashboard for 
 
 
 class ChatError(Exception):
-    pass
+    def __init__(self, msg, detail=""):
+        super().__init__(msg)
+        self.detail = detail
+
+
+def _msg(r) -> str:
+    try:
+        return str(r.json().get("error", {}).get("message", ""))[:160]
+    except Exception:
+        return r.text[:160] if getattr(r, "text", None) else ""
 
 
 def _post(url: str, headers: dict, body: dict) -> dict:
     try:
         r = requests.post(url, headers=headers, json=body, timeout=TIMEOUT)
     except requests.Timeout as e:
-        raise ChatError("The assistant took too long to answer.") from e
+        raise ChatError("The assistant took too long to answer.", "timeout") from e
     except requests.RequestException as e:
-        raise ChatError("I couldn't reach the assistant service.") from e
+        raise ChatError("I couldn't reach the assistant service.", type(e).__name__) from e
     if r.status_code == 429:
-        raise ChatError("The assistant is busy right now (free-tier limit). Please try again in a minute.")
+        raise ChatError("The assistant is busy right now (free-tier limit). Please try again in a minute.", "HTTP 429")
     if r.status_code in (401, 403):
-        raise ChatError("The assistant isn't set up correctly (key rejected).")
+        raise ChatError("The assistant isn't set up correctly (key rejected).", f"HTTP {r.status_code}: {_msg(r)}")
     if r.status_code == 404:
-        raise ChatError("The assistant's model name wasn't found. Set LLM_MODEL in the app's secrets to a current model name.")
+        raise ChatError("The assistant's model name wasn't found. Set LLM_MODEL in the app's secrets to a current model name.", f"HTTP 404: {_msg(r)}")
     if r.status_code >= 400:
-        raise ChatError(f"The assistant service returned an error ({r.status_code}).")
+        raise ChatError(f"The assistant service returned an error ({r.status_code}).", f"HTTP {r.status_code}: {_msg(r)}")
     try:
         return r.json()
     except ValueError as e:
         raise ChatError("The assistant sent an unreadable reply.") from e
 
 
-def ask_llm(prov: dict, history: list[dict], facts: str) -> str:
-    sys_prompt = SYSTEM + facts
-    if prov["kind"] == "gemini":
+SYSTEM_JSON = """
+You can also change the dashboard's filters for the visitor. Reply with ONE JSON object and nothing else:
+{"intent": "answer" | "filter" | "reset", "reply": "<short answer, only for intent answer>", "filters": {...}}
+- intent "filter": the visitor asks to show / filter / narrow / focus on certain customers. Put ONLY the filters to change in "filters"; all others stay as they are.
+- intent "reset": the visitor wants all filters cleared.
+- intent "answer": anything else (questions about the numbers).
+Allowed filter keys: gender (list from "Female","Male"); age ([min,max], between {age0} and {age1}); vehicle_age (list from {vages});
+vehicle_damage (list from "Yes","No"); previously_insured (list from "Yes","No"; "not yet insured" = ["No"]); premium ([min,max] annual premium between {p0} and {p1}; "low" is up to {q1}, "high" is from {q3});
+regions (list of region numbers, [] = all); channels (list of channel numbers, [] = all).
+Vague terms: young = age [20,35]; middle aged = [36,55]; senior = [56,85]; likely buyers = vehicle_damage ["Yes"] and previously_insured ["No"].
+Use region/channel numbers only when the visitor gives them. Never put anything but the keys above in "filters".
+"""
+
+
+def _sys_prompt(facts: str, opts: dict | None) -> str:
+    base = SYSTEM.rsplit("\n\nFACTS\n", 1)[0]
+    if opts:
+        j = SYSTEM_JSON
+        for tok, val in (("{age0}", opts["age"][0]), ("{age1}", opts["age"][1]), ("{vages}", ", ".join(f'"{v}"' for v in opts["vages"])),
+                         ("{p0}", opts["prem"][0]), ("{p1}", opts["prem"][1]), ("{q1}", int(opts["prem_q"][0])), ("{q3}", int(opts["prem_q"][1]))):
+            j = j.replace(tok, str(val))
+        base += "\n" + j
+    return base + "\n\nFACTS\n" + facts
+
+
+def ask_llm(prov: dict, history: list[dict], facts: str, opts: dict | None = None) -> str:
+    """Returns the model's text. With `opts`, the model is asked for a JSON object (answer / filter / reset)."""
+    sys_prompt = _sys_prompt(facts, opts)
+    as_json = opts is not None
+    if prov["kind"] in ("gemini", "vertex"):
         contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["text"]}]} for m in history]
+        gen = {"temperature": 0.2 if as_json else 0.3, "maxOutputTokens": 1200}
+        if as_json:
+            gen["responseMimeType"] = "application/json"
         data = _post(f"{prov['url'].rstrip('/')}/models/{prov['model']}:generateContent", {"x-goog-api-key": prov["key"]},
-                     {"system_instruction": {"parts": [{"text": sys_prompt}]}, "contents": contents,
-                      "generationConfig": {"temperature": 0.3, "maxOutputTokens": 500}})
+                     {"system_instruction": {"parts": [{"text": sys_prompt}]}, "contents": contents, "generationConfig": gen})
         try:
             text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
         except (KeyError, IndexError, TypeError) as e:
-            raise ChatError("The assistant had nothing to say about that. Try rephrasing.") from e
+            raise ChatError("The assistant had nothing to say about that. Try rephrasing.", "empty candidates") from e
     else:
         msgs = [{"role": "system", "content": sys_prompt}] + [
             {"role": "user" if m["role"] == "user" else "assistant", "content": m["text"]} for m in history]
-        data = _post(f"{prov['url'].rstrip('/')}/chat/completions", {"Authorization": f"Bearer {prov['key']}"},
-                     {"model": prov["model"], "messages": msgs, "temperature": 0.3, "max_tokens": 500})
+        body = {"model": prov["model"], "messages": msgs, "temperature": 0.2 if as_json else 0.3, "max_tokens": 800}
+        if as_json:
+            body["response_format"] = {"type": "json_object"}
+        data = _post(f"{prov['url'].rstrip('/')}/chat/completions", {"Authorization": f"Bearer {prov['key']}"}, body)
         try:
             text = data["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as e:
-            raise ChatError("The assistant had nothing to say about that. Try rephrasing.") from e
+            raise ChatError("The assistant had nothing to say about that. Try rephrasing.", "empty choices") from e
     text = (text or "").strip()
     if not text:
-        raise ChatError("The assistant had nothing to say about that. Try rephrasing.")
-    return text[:1500]
+        raise ChatError("The assistant had nothing to say about that. Try rephrasing.", "empty text")
+    return text[:3000]
+
+
+# ---------------------------------------------------------------- filters: options, validation, plain-language rules
+@st.cache_data(show_spinner=False)
+def get_opts(_df: pd.DataFrame, defaults: dict, vages: list) -> dict:
+    p = _df["Annual_Premium"]
+    return dict(regions=sorted(_df["Region_Code"].unique()), channels=sorted(_df["Policy_Sales_Channel"].unique()), vages=list(vages),
+                age=tuple(defaults["f_age"]), prem=tuple(defaults["f_prem"]), prem_q=(float(p.quantile(.25)), float(p.quantile(.75))))
+
+
+def _subset(vals, allowed):
+    vals = vals if isinstance(vals, (list, tuple)) else [vals]
+    m = {str(a).strip().lower(): a for a in allowed}
+    return list(dict.fromkeys(m[str(v).strip().lower()] for v in vals if str(v).strip().lower() in m))
+
+
+def _range(v, lo, hi):
+    try:
+        a, b = float(v[0]), float(v[1])
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
+    a, b = sorted((max(lo, min(hi, a)), max(lo, min(hi, b))))
+    return int(round(a)), int(round(b))
+
+
+def sanitize(spec: dict, opts: dict) -> dict:
+    """Turn a model/rule 'spec' into valid st.session_state values. Anything invalid is silently dropped."""
+    out = {}
+    if not isinstance(spec, dict):
+        return out
+    if "gender" in spec and (v := _subset(spec["gender"], ["Female", "Male"])):
+        out["f_gender"] = v
+    if "age" in spec and (v := _range(spec["age"], *opts["age"])):
+        out["f_age"] = v
+    if "vehicle_age" in spec and (v := _subset(spec["vehicle_age"], opts["vages"])):
+        out["f_vage"] = v
+    if "vehicle_damage" in spec and (v := _subset(spec["vehicle_damage"], ["Yes", "No"])):
+        out["f_dmg"] = v
+    if "previously_insured" in spec:
+        raw = spec["previously_insured"] if isinstance(spec["previously_insured"], (list, tuple)) else [spec["previously_insured"]]
+        m = {"yes": 1, "1": 1, "true": 1, "no": 0, "0": 0, "false": 0}
+        v = list(dict.fromkeys(m[str(x).strip().lower()] for x in raw if str(x).strip().lower() in m))
+        if v:
+            out["f_prev"] = v
+    if "premium" in spec and (v := _range(spec["premium"], *opts["prem"])):
+        out["f_prem"] = v
+    for key, name, allowed in (("regions", "f_region", opts["regions"]), ("channels", "f_channel", opts["channels"])):
+        if key in spec:
+            raw = spec[key] if isinstance(spec[key], (list, tuple)) else [spec[key]]
+            if not raw:
+                out[name] = []
+                continue
+            m = {int(a): a for a in allowed}
+            ids = []
+            for x in raw:
+                try:
+                    ids.append(m[int(float(x))])
+                except (KeyError, ValueError, TypeError):
+                    pass
+            if ids:
+                out[name] = list(dict.fromkeys(ids))
+    return out
+
+
+_YN = {1: "Yes", 0: "No"}
+
+
+def describe(state: dict, defaults: dict) -> str:
+    parts = []
+    for k, label in (("f_gender", "Gender"), ("f_age", "Age"), ("f_vage", "Vehicle age"), ("f_dmg", "Vehicle damage"),
+                     ("f_prev", "Already insured"), ("f_prem", "Annual premium"), ("f_region", "Region"), ("f_channel", "Channel")):
+        v = state.get(k)
+        if v is None or list(np.atleast_1d(v)) == list(np.atleast_1d(defaults.get(k))):
+            continue
+        if k == "f_age":
+            parts.append(f"{label} {v[0]}-{v[1]}")
+        elif k == "f_prem":
+            parts.append(f"{label} {v[0]:,}-{v[1]:,}")
+        elif k == "f_prev":
+            parts.append(f"{label}: " + " / ".join(_YN[int(x)] for x in v))
+        elif k in ("f_region", "f_channel"):
+            parts.append(f"{label} " + ", ".join(str(int(x)) for x in v))
+        else:
+            parts.append(f"{label}: " + " / ".join(map(str, v)))
+    return "; ".join(parts) if parts else "all customers (no filters)"
+
+
+_VERBS = r"\b(show|filter|only|apply|set|focus|limit|restrict|narrow|view|display|select|reset|clear|remove|include|just|give me|see|take me)\b"
+_N = r"(\d+(?:[.,]\d+)?)\s*(k|thousand|lakhs?|lacs?)?"
+
+
+def _num(txt, suf):
+    v = float(txt.replace(",", ""))
+    s = (suf or "").lower()
+    return v * (1000 if s in ("k", "thousand") else 100000 if s.startswith(("lakh", "lac")) else 1)
+
+
+def rule_filters(q: str, opts: dict) -> tuple[dict, bool]:
+    """Understands simple English filter requests without any AI. Returns (spec, reset)."""
+    t = " " + q.lower().replace("\u2013", "-").replace("\u2014", "-") + " "
+    spec: dict = {}
+    reset = bool(re.search(r"\b(reset|clear|remove|undo)\b.*\b(filters?|everything|all)\b|\bshow (me )?(all|everyone|everything)\b|\ball customers\b|\bstart over\b|\bno filters?\b", t))
+    # premium (parsed first, and cut out of the text so its numbers are not mistaken for ages)
+    pm = re.search(rf"premium[s]?\s*(?:of\s*|is\s*|are\s*)?(?:(between|from)\s*{_N}\s*(?:and|to|-)\s*{_N}|(above|over|more than|greater than|at least|>)\s*{_N}|(below|under|less than|at most|<)\s*{_N})", t)
+    if pm:
+        g = pm.groups()
+        if g[0]:
+            spec["premium"] = [_num(g[1], g[2]), _num(g[3], g[4])]
+        elif g[5]:
+            spec["premium"] = [_num(g[6], g[7]), opts["prem"][1]]
+        else:
+            spec["premium"] = [opts["prem"][0], _num(g[9], g[10])]
+        t = t[:pm.start()] + " " + t[pm.end():]
+    elif re.search(r"\b(high|higher|big|expensive)\s+premium", t):
+        spec["premium"] = [opts["prem_q"][1], opts["prem"][1]]
+    elif re.search(r"\b(low|lower|small|cheap)\s+premium", t):
+        spec["premium"] = [opts["prem"][0], opts["prem_q"][0]]
+    # gender
+    fem = re.search(r"\b(female|females|woman|women|ladies|girls?)\b", t)
+    mal = re.search(r"\b(male|males|man|men|guys?|boys?)\b", t)
+    if fem and not mal:
+        spec["gender"] = ["Female"]
+    elif mal and not fem:
+        spec["gender"] = ["Male"]
+    # vehicle damage
+    if re.search(r"\b(no|without|zero|not)\s+(vehicle\s+|car\s+)?damage[d]?\b|\bundamaged\b|\bnot damaged\b", t):
+        spec["vehicle_damage"] = ["No"]
+    elif re.search(r"\bdamage[d]?\b|\baccident|\bdented\b|\bcrash", t):
+        spec["vehicle_damage"] = ["Yes"]
+    # previously insured
+    if re.search(r"\b(not|never|no|un)\s*(yet\s+)?(previously\s+)?insured\b|\buninsured\b|without (any )?(insurance|policy)|new to insurance|no (existing )?(insurance|policy)", t):
+        spec["previously_insured"] = ["No"]
+    elif re.search(r"\b(already|previously|currently)\s+insured\b|\bhave (an? )?(insurance|policy)\b|\bexisting (customers?|policy)\b", t):
+        spec["previously_insured"] = ["Yes"]
+    # vehicle age
+    va = []
+    if re.search(r"(less than|under|below|<)\s*(1|one)\s*year|\bnew (car|vehicle|cars|vehicles)\b|\bbrand new\b", t):
+        va.append("< 1 Year")
+    if re.search(r"\b1\s*(-|to)\s*2\s*years?|\bone to two years?", t):
+        va.append("1-2 Year")
+    if re.search(r"(more than|over|above|older than|>)\s*(2|two)\s*years?\s*(old)?\s*(car|vehicle)?|(?<!year )\bold(er)? (car|vehicle)s?\b", t) and not re.search(r"(2|two)\s*years?\s*(old)?\s*(age|aged|customers|people)", t):
+        va.append("> 2 Years")
+    if va:
+        spec["vehicle_age"] = va
+    # age
+    lo, hi = opts["age"]
+    if re.search(r"\bmiddle[- ]aged\b", t):
+        spec["age"] = [36, 55]
+    elif re.search(r"\b(young|youth|youngsters?)\b", t):
+        spec["age"] = [lo, 35]
+    elif re.search(r"\b(senior|seniors|elderly|retired|old people|older people)\b", t):
+        spec["age"] = [56, hi]
+    elif (m := re.search(r"\b(?:aged?|between|from|of)?\s*(\d{2})\s*(?:-|to|and)\s*(\d{2})\b(?!\s*(?:k|,\d))", t)) and 18 <= int(m[1]) <= hi and 18 <= int(m[2]) <= hi:
+        spec["age"] = [int(m[1]), int(m[2])]
+    elif (m := re.search(r"\b(\d)0s\b|\bin their (\d)0s\b", t)):
+        d0 = int(m[1] or m[2]) * 10
+        spec["age"] = [d0, d0 + 9]
+    elif (m := re.search(r"(?:over|above|older than|more than|at least|>)\s*(\d{2})\b(?!\s*(?:k|,\d))", t)) and 18 <= int(m[1]) <= hi:
+        spec["age"] = [int(m[1]), hi]
+    elif (m := re.search(r"(?:under|below|younger than|less than|at most|<)\s*(\d{2})\b(?!\s*(?:k|,\d))", t)) and 18 <= int(m[1]) <= hi:
+        spec["age"] = [lo, int(m[1])]
+    # regions / channels
+    for key, word in (("regions", "region"), ("channels", "channel")):
+        m = re.search(rf"\b{word}s?\s*((?:\d+\s*(?:,|and|&|or)?\s*)+)", t)
+        if m:
+            spec[key] = [int(x) for x in re.findall(r"\d+", m[1])]
+    if re.search(r"\b(all|any) (regions?|channels?)\b", t):
+        for key, word in (("regions", "region"), ("channels", "channel")):
+            if re.search(rf"\b(all|any) {word}s?\b", t):
+                spec[key] = []
+    return spec, reset
+
+
+DEMO = "Show young customers with a damaged vehicle who are not yet insured"
 
 
 # ---------------------------------------------------------------- rendering
@@ -288,7 +510,7 @@ HEAD_HTML = ('<div class="chat-head"><span class="chat-badge">{}</span><div clas
 def _log_html(msgs: list[dict], typing: bool = False) -> str:
     items = []
     if not msgs and not typing:
-        items.append('<div class="bub bot"><p>Hi! I can explain the numbers you are looking at. Tap a question below or ask your own.</p></div>')
+        items.append('<div class="bub bot"><p>Hi! Ask me about the numbers, or tell me what to show, like \u201cfemales under 30 with damaged vehicles\u201d, and I will set the filters for you.</p></div>')
     for m in msgs:
         cls = "me" if m["role"] == "user" else "bot"
         items.append(f'<div class="bub {cls}">{_fmt(m["text"]) if cls == "bot" else "<p>" + html.escape(m["text"]) + "</p>"}</div>')
@@ -299,13 +521,40 @@ def _log_html(msgs: list[dict], typing: bool = False) -> str:
 
 
 # ---------------------------------------------------------------- the widget
-def chat_widget(d: pd.DataFrame, total: int, base_rate_all: float, defaults: dict, model: dict) -> None:
+def chat_widget(d: pd.DataFrame, total: int, base_rate_all: float, defaults: dict, model: dict, opts: dict) -> None:
     st.markdown(FAB_HTML, unsafe_allow_html=True)
-    _panel(d, total, base_rate_all, defaults, model)
+    _panel(d, total, base_rate_all, defaults, model, opts)
+
+
+def _current_state(defaults: dict) -> dict:
+    return {k: st.session_state.get(k, v) for k, v in defaults.items()}
+
+
+def _parse_json(text: str):
+    a, b = text.find("{"), text.rfind("}")
+    if a < 0 or b <= a:
+        return None
+    try:
+        obj = json.loads(text[a:b + 1])
+        return obj if isinstance(obj, dict) else None
+    except ValueError:
+        return None
+
+
+def _filter_reply(changes: dict, reset: bool, defaults: dict) -> tuple[str, dict | None]:
+    """Confirmation text plus the complete set of filter values to apply on the next run (None = nothing to apply)."""
+    if not changes and not reset:
+        return ("I couldn't turn that into filters. Try something like \u201cmales aged 30 to 45 with a damaged vehicle\u201d "
+                "or \u201cnot yet insured, region 28\u201d."), None
+    base = dict(defaults) if reset else _current_state(defaults)
+    new = {**base, **changes}
+    text = ("Filters cleared. Showing **all customers**." if reset and not changes
+            else f"Done. Now showing: **{describe(new, defaults)}**.")
+    return text + " Close this chat to see the dashboard.", new
 
 
 @_fragment
-def _panel(d, total, base_rate_all, defaults, model):
+def _panel(d, total, base_rate_all, defaults, model, opts):
     msgs = st.session_state.setdefault("chat_msgs", [])
     prov = _provider()
     with st.container(key="chat_panel"):
@@ -316,10 +565,10 @@ def _panel(d, total, base_rate_all, defaults, model):
         with st.container(key="chat_chips"):
             for key, label in CHIPS:
                 if st.button(label, key=f"chip_{key}"):
-                    question, topic = label, key
+                    question, topic = (DEMO if key == "demo" else label), key
         with st.form("chat_form", clear_on_submit=True, border=False):
             c1, c2 = st.columns([6, 1], vertical_alignment="center")
-            typed = c1.text_input("Your question", max_chars=MAX_CHARS, placeholder="Ask about the dashboard…", label_visibility="collapsed")
+            typed = c1.text_input("Your question", max_chars=MAX_CHARS, placeholder="Ask, or say what to filter\u2026", label_visibility="collapsed")
             sent = c2.form_submit_button("\u2191", help="Send")
         if sent and typed.strip():
             question, topic = typed.strip()[:MAX_CHARS], None
@@ -328,11 +577,18 @@ def _panel(d, total, base_rate_all, defaults, model):
         msgs.append({"role": "user", "text": question})
         log.markdown(_log_html(msgs, typing=True), unsafe_allow_html=True)
         facts = build_facts(d, total, base_rate_all, defaults, model)
-        reply = None
-        if topic:  # suggested questions are answered locally: instant, free
+        reply, to_apply = None, None
+        if topic == "reset":
+            reply, to_apply = _filter_reply({}, True, defaults)
+        elif topic == "demo":
+            spec, rs = rule_filters(DEMO, opts)
+            reply, to_apply = _filter_reply(sanitize(spec, opts), rs, defaults)
+        elif topic:  # suggested questions are answered locally: instant, free
             reply = local_answer(topic, facts)
         else:
             used = st.session_state.get("chat_used", 0)
+            spec, rs = rule_filters(question, opts)
+            looks_like_filter = bool(re.search(_VERBS, question.lower())) and bool(spec or rs)
             if prov and used >= SESSION_CAP:
                 reply = "You've reached the question limit for this visit. Reload the page to start again, or tap one of the suggested questions."
             elif prov and not _take_daily_slot():
@@ -340,14 +596,32 @@ def _panel(d, total, base_rate_all, defaults, model):
             elif prov:
                 st.session_state["chat_used"] = used + 1
                 try:
-                    reply = ask_llm(prov, [m for m in msgs[-HISTORY:]], facts_text(facts))
+                    raw = ask_llm(prov, list(msgs[-HISTORY:]), facts_text(facts), opts)
+                    obj = _parse_json(raw)
+                    if obj is None:
+                        reply = raw
+                    elif obj.get("intent") == "reset":
+                        reply, to_apply = _filter_reply({}, True, defaults)
+                    elif obj.get("intent") == "filter":
+                        reply, to_apply = _filter_reply(sanitize(obj.get("filters") or {}, opts), bool(obj.get("reset")), defaults)
+                    else:
+                        reply = str(obj.get("reply") or "").strip() or "I couldn't find that in the dashboard."
                 except ChatError as e:
-                    reply = f"{e} Here is what I can tell you instead:\n\n" + local_answer(keyword_topic(question) or "rate", facts)
+                    if looks_like_filter:  # the plain-language rules can still do it
+                        reply, to_apply = _filter_reply(sanitize(spec, opts), rs, defaults)
+                    else:
+                        note = f" _(details: {e.detail})_" if e.detail else ""
+                        reply = f"{e}{note} Here is what I can tell you instead:\n\n" + local_answer(keyword_topic(question) or "rate", facts)
+            elif looks_like_filter:
+                reply, to_apply = _filter_reply(sanitize(spec, opts), rs, defaults)
             else:
                 t = keyword_topic(question)
                 reply = local_answer(t, facts) if t else (
                     "I can answer questions about the response rate, the best groups, channels and regions, who to target and how the "
-                    "prediction works. Tap a question below or rephrase yours.")
+                    "prediction works, and set filters for you (for example \u201cshow females under 30 with damaged vehicles\u201d).")
         msgs.append({"role": "assistant", "text": reply})
         del msgs[:-30]
+        if to_apply is not None:
+            st.session_state["_pending_filters"] = to_apply
+            st.rerun(scope="app")
         log.markdown(_log_html(msgs), unsafe_allow_html=True)

@@ -128,6 +128,10 @@ FILTER_DEFAULTS = dict(
     f_gender=["Female", "Male"], f_age=(20, 85), f_vage=P.VEHICLE_AGES, f_dmg=["Yes", "No"], f_prev=[0, 1],
     f_prem=(int(df_all["Annual_Premium"].min()), int(df_all["Annual_Premium"].max())), f_region=[], f_channel=[],
 )
+_pending = st.session_state.pop("_pending_filters", None)  # set by the chat assistant; must be applied before the filter widgets exist
+if _pending:
+    for _k, _v in _pending.items():
+        st.session_state[_k] = _v
 for _k, _v in FILTER_DEFAULTS.items():
     st.session_state.setdefault(_k, _v)
 st.session_state.setdefault("nav", NAV[0])
@@ -813,7 +817,8 @@ TAP_JS = r"""
 components.html(f"<script>{TAP_JS}</script>", height=0)
 
 import chatbot  # noqa: E402  (floating "Ask the data" assistant)
-chatbot.chat_widget(d, TOTAL, BASE["rate"], FILTER_DEFAULTS, dict(base_rate=P.BASE_RATE, threshold=P.THRESHOLD))
+chatbot.chat_widget(d, TOTAL, BASE["rate"], FILTER_DEFAULTS, dict(base_rate=P.BASE_RATE, threshold=P.THRESHOLD),
+                    chatbot.get_opts(df_all, FILTER_DEFAULTS, P.VEHICLE_AGES))
 
 # ---- remember the theme: store it in localStorage and, on a brand-new visit with no ?theme param, restore a saved light choice once.
 #      The code is injected into the parent page (like TAP_JS) because the component iframe is not allowed to navigate its parent.
