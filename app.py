@@ -870,4 +870,4 @@ THEME_JS = r"""
   p.document.head.appendChild(s);
 })();
 """
-components.html(f"<script>{THEME_JS.replace('__MODE__', THEME)}</script>", height=0)
+components.html(f"<script>{THEME_JS.replace('__MODE__', THEME)}\n{chatbot.CHAT_JS}</script>", height=0)
