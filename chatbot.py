@@ -56,10 +56,10 @@ def _provider() -> dict | None:
     gk = _secret("GEMINI_API_KEY")
     if gk:
         gk = gk.strip()
-        kind = (_secret("GEMINI_ENDPOINT") or ("vertex" if gk.startswith("AQ.") else "gemini")).lower()
+        kind = (_secret("GEMINI_ENDPOINT") or "gemini").lower()
         kind = "vertex" if kind.startswith("v") else "gemini"
         return dict(kind=kind, key=gk, url=_secret("LLM_BASE_URL", VERTEX_URL if kind == "vertex" else GEMINI_URL),
-                    model=model_override or DEFAULT_MODELS[kind])
+                    model=model_override)  # None = look up a current model for this key
     if _secret("GROQ_API_KEY"):
         return dict(kind="openai", key=_secret("GROQ_API_KEY").strip(), url=_secret("LLM_BASE_URL", GROQ_URL),
                     model=model_override or DEFAULT_MODELS["openai"])
@@ -263,6 +263,34 @@ def _sys_prompt(facts: str, opts: dict | None) -> str:
     return base + "\n\nFACTS\n" + facts
 
 
+_MODEL_CACHE: dict = {}
+
+
+def _discover_model(prov: dict) -> str:
+    """Ask the API which models this key can use and pick a fast one (model names change often)."""
+    ck = (prov["url"], prov["key"][-8:])
+    hit = _MODEL_CACHE.get(ck)
+    if hit and dt.datetime.now().timestamp() - hit[1] < 6 * 3600:
+        return hit[0]
+    pick = DEFAULT_MODELS["vertex" if prov["kind"] == "vertex" else "gemini"]
+    try:
+        r = requests.get(f"{prov['url'].rstrip('/')}/models", params={"pageSize": 200}, headers={"x-goog-api-key": prov["key"]}, timeout=15)
+        names = [m["name"].split("/")[-1] for m in r.json().get("models", []) if "generateContent" in m.get("supportedGenerationMethods", [])]
+        bad = ("embed", "image", "tts", "audio", "live", "veo", "imagen", "robotics", "computer-use", "vision", "aqa", "learnlm", "gemma", "deep-research", "preview-")
+        names = [n for n in names if not any(b in n for b in bad)]
+        for pref in ("helium", "flash-lite", "flash", "hydrogen", "pro"):
+            c = sorted(n for n in names if pref in n)
+            if c:
+                pick = c[-1] if "latest" not in " ".join(c) else next(n for n in c if "latest" in n)
+                break
+        else:
+            pick = names[0] if names else pick
+    except Exception:
+        pass
+    _MODEL_CACHE[ck] = (pick, dt.datetime.now().timestamp())
+    return pick
+
+
 def ask_llm(prov: dict, history: list[dict], facts: str, opts: dict | None = None) -> str:
     """Returns the model's text. With `opts`, the model is asked for a JSON object (answer / filter / reset)."""
     sys_prompt = _sys_prompt(facts, opts)
@@ -272,8 +300,16 @@ def ask_llm(prov: dict, history: list[dict], facts: str, opts: dict | None = Non
         gen = {"temperature": 0.2 if as_json else 0.3, "maxOutputTokens": 1200}
         if as_json:
             gen["responseMimeType"] = "application/json"
-        data = _post(f"{prov['url'].rstrip('/')}/models/{prov['model']}:generateContent", {"x-goog-api-key": prov["key"]},
-                     {"system_instruction": {"parts": [{"text": sys_prompt}]}, "contents": contents, "generationConfig": gen})
+        model = prov.get("model") or _discover_model(prov)
+        url = f"{prov['url'].rstrip('/')}/models/{model}:generateContent"
+        hdr = {"x-goog-api-key": prov["key"]}
+        body = {"system_instruction": {"parts": [{"text": sys_prompt}]}, "contents": contents, "generationConfig": gen}
+        try:  # ask for light "thinking" so answers come back fast; older models reject the field, so retry without it
+            data = _post(url, hdr, {**body, "generationConfig": {**gen, "thinkingConfig": {"thinkingLevel": "low"}}})
+        except ChatError as e:
+            if not e.detail.startswith("HTTP 400"):
+                raise
+            data = _post(url, hdr, body)
         try:
             text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
         except (KeyError, IndexError, TypeError) as e:
