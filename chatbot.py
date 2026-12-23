@@ -22,7 +22,7 @@ DAILY_CAP = 400          # questions per day (all visitors) that may reach the A
 HISTORY = 6              # previous messages sent to the AI for context
 TIMEOUT = 20             # seconds
 
-DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "openai": "llama-3.3-70b-versatile"}
+DEFAULT_MODELS = {"gemini": "gemini-flash-latest", "openai": "llama-3.3-70b-versatile"}
 GROQ_URL = "https://api.groq.com/openai/v1"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -211,6 +211,8 @@ def _post(url: str, headers: dict, body: dict) -> dict:
         raise ChatError("The assistant is busy right now (free-tier limit). Please try again in a minute.")
     if r.status_code in (401, 403):
         raise ChatError("The assistant isn't set up correctly (key rejected).")
+    if r.status_code == 404:
+        raise ChatError("The assistant's model name wasn't found. Set LLM_MODEL in the app's secrets to a current model name.")
     if r.status_code >= 400:
         raise ChatError(f"The assistant service returned an error ({r.status_code}).")
     try:
