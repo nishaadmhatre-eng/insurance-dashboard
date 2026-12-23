@@ -812,6 +812,9 @@ TAP_JS = r"""
 """
 components.html(f"<script>{TAP_JS}</script>", height=0)
 
+import chatbot  # noqa: E402  (floating "Ask the data" assistant)
+chatbot.chat_widget(d, TOTAL, BASE["rate"], FILTER_DEFAULTS, dict(base_rate=P.BASE_RATE, threshold=P.THRESHOLD))
+
 # ---- remember the theme: store it in localStorage and, on a brand-new visit with no ?theme param, restore a saved light choice once.
 #      The code is injected into the parent page (like TAP_JS) because the component iframe is not allowed to navigate its parent.
 THEME_JS = r"""
