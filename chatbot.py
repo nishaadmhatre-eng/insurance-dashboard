@@ -762,7 +762,7 @@ def _log_html(msgs: list[dict], typing: bool = False) -> str:
     pairs: list[list[str]] = []
     for m in msgs:
         cls = "me" if m["role"] == "user" else "bot"
-        raw = html.escape(m["text"], quote=True)
+        raw = html.escape(m["text"], quote=True).replace("\r", "").replace("\n", "&#10;")   # no real newlines: a blank line would end the HTML block and leak the tag as text
         item = f'<div class="bub {cls}" data-r="{cls}" data-t="{raw}">{_fmt(m["text"]) if cls == "bot" else "<p>" + html.escape(m["text"]) + "</p>"}</div>'
         if cls == "me" or not pairs:
             pairs.append([])
@@ -827,7 +827,7 @@ def _restore_chat() -> list[dict]:
         ck = st.context.cookies
         raw = "".join(ck.get(f"xs_chat{i}", "") for i in range(3))
         data = json.loads(urllib.parse.unquote(raw)) if raw else []
-        out = [{"role": "user" if m.get("r") == "u" else "assistant", "text": str(m.get("t", ""))[:500]}
+        out = [{"role": "user" if m.get("r") == "u" else "assistant", "text": _LEAK.sub("", str(m.get("t", ""))).replace('">', "").strip()[:500]}
                for m in data[-6:] if isinstance(m, dict) and m.get("t")]
     except Exception:
         return []
@@ -865,7 +865,11 @@ def _dedupe(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", t).strip()
 
 
+_LEAK = re.compile(r'<div\s+class="bub[^>]*?data-t="[^"]*"[^>]*>|</?div[^>]*>', re.S)
+
+
 def _clean_text(t: str) -> str:
+    t = _LEAK.sub("", t)
     parts = [x.strip() for x in re.split(r'"\s*[>}\]]+', t) if x.strip()]   # a quote + bracket in the middle = a broken first attempt followed by the real answer
     if len(parts) > 1:
         t = max(parts[-1:], key=len)
