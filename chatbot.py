@@ -866,6 +866,9 @@ def _dedupe(text: str) -> str:
 
 
 def _clean_text(t: str) -> str:
+    parts = [x.strip() for x in re.split(r'"\s*[>}\]]+', t) if x.strip()]   # a quote + bracket in the middle = a broken first attempt followed by the real answer
+    if len(parts) > 1:
+        t = max(parts[-1:], key=len)
     t = re.sub(r"```[a-zA-Z]*", "", t).replace("```", "")
     t = re.sub(r'^\s*(?:[">}\]]+\s*)+$', "", t, flags=re.M)      # stray lines made only of quote / bracket debris
     t = re.sub(r'\s*(?:"\s*[>}\]]+|[>}\]]+\s*")+\s*$', "", t)  # trailing debris such as  ">  or  "}
