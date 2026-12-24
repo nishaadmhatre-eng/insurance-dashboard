@@ -330,13 +330,13 @@ SYSTEM_JSON = """
 You can also change the dashboard's filters for the visitor. Reply with ONE JSON object and nothing else:
 {"intent": "answer" | "filter" | "reset", "reply": "<short answer, only for intent answer>", "filters": {...}}
 - intent "filter": the visitor asks to show / filter / narrow / focus on certain customers. Put ONLY the filters to change in "filters"; all others stay as they are.
-- intent "reset": the visitor wants all filters cleared.
+- intent "reset": the visitor wants ALL filters cleared. To remove only some filters and keep the rest, use intent "filter" with "clear": [names of the filters to remove] (names: gender, age, vehicle_age, vehicle_damage, previously_insured, premium, regions, channels); the filters not named stay as they are.
 - intent "answer": anything else (questions about the numbers).
 Allowed filter keys: gender (list from "Female","Male"); age ([min,max], between {age0} and {age1}); vehicle_age (list from {vages});
 vehicle_damage (list from "Yes","No"); previously_insured (list from "Yes","No"; "not yet insured" = ["No"]); premium ([min,max] annual premium between {p0} and {p1}; "low" is up to {q1}, "high" is from {q3});
 regions (list of region numbers, [] = all); channels (list of channel numbers, [] = all).
 Vague terms: young = age [20,35]; middle aged = [36,55]; senior = [56,85]; likely buyers = vehicle_damage ["Yes"] and previously_insured ["No"].
-Use region/channel numbers only when the visitor gives them. Never put anything but the keys above in "filters".
+Use region/channel numbers only when the visitor gives them. Never put anything but the keys above in "filters", plus optionally "clear".
 """
 
 
@@ -534,6 +534,14 @@ def sanitize(spec: dict, opts: dict) -> dict:
                     pass
             if ids:
                 out[name] = list(dict.fromkeys(ids))
+    cl = spec.get("clear")
+    if isinstance(cl, (list, tuple)):
+        keymap = dict(gender="f_gender", age="f_age", vehicle_age="f_vage", vehicle_damage="f_dmg", previously_insured="f_prev",
+                      premium="f_prem", regions="f_region", channels="f_channel")
+        names = [str(c).strip().lower() for c in cl]
+        names = [n for n in keymap if n in names and keymap[n] not in out]
+        if names:
+            out["__clear__"] = names
     return out
 
 
@@ -560,7 +568,7 @@ def describe(state: dict, defaults: dict) -> str:
     return "; ".join(parts) if parts else "all customers (no filters)"
 
 
-_VERBS = r"\b(show|filter|only|apply|set|focus|limit|restrict|narrow|view|display|select|reset|clear|remove|include|just|give me|see|take me)\b"
+_VERBS = r"\b(show|filter|only|apply|set|focus|limit|restrict|narrow|view|display|select|reset|clear|remove|include|just|give me|see|take me|drop|ignore|undo|delete|cancel|get rid of|take off|turn off|disable|no longer)\b|don'?t (filter|use|apply)"
 _N = r"(\d+(?:[.,]\d+)?)\s*(k|thousand|lakhs?|lacs?)?"
 
 
@@ -574,6 +582,7 @@ def rule_filters(q: str, opts: dict) -> tuple[dict, bool]:
     """Understands simple English filter requests without any AI. Returns (spec, reset)."""
     t = " " + q.lower().replace("\u2013", "-").replace("\u2014", "-") + " "
     spec: dict = {}
+    clear = rule_clear(q)
     reset = bool(re.search(r"\b(reset|clear|remove|undo)\b.*\b(filters?|everything|all)\b|\bshow (me )?(all|everyone|everything)\b|\ball customers\b|\bstart over\b|\bno filters?\b", t))
     # premium (parsed first, and cut out of the text so its numbers are not mistaken for ages)
     pm = re.search(rf"premium[s]?\s*(?:of\s*|is\s*|are\s*)?(?:(between|from)\s*{_N}\s*(?:and|to|-)\s*{_N}|(above|over|more than|greater than|at least|>)\s*{_N}|(below|under|less than|at most|<)\s*{_N})", t)
@@ -643,7 +652,38 @@ def rule_filters(q: str, opts: dict) -> tuple[dict, bool]:
         for key, word in (("regions", "region"), ("channels", "channel")):
             if re.search(rf"\b(all|any) {word}s?\b", t):
                 spec[key] = []
+    if clear:
+        for k in clear:
+            spec.pop(k, None)
+        if not re.search(r"\b(all|every)( the| of the)? filters?\b|\beverything\b|\bstart over\b|\bno filters?\b", t):
+            reset = False
+        spec["clear"] = clear
     return spec, reset
+
+
+_CLEAR_VERB = r"\b(remove|clear|drop|ignore|undo|reset|delete|cancel|get rid of|take off|turn off|disable|no longer)\b|don'?t (filter|use|apply)|\b(any|all) (age|ages|gender|genders|regions?|channels?)\b"
+_CLEAR_KEYS = (("vehicle_age", r"vehicle age|car age|age of (?:the )?(?:vehicle|car)s?|vehicle's age"), ("vehicle_damage", r"damage[d]?|accident"),
+               ("previously_insured", r"insured|insurance|policy"), ("premium", r"premium"), ("regions", r"regions?"), ("channels", r"channels?"),
+               ("gender", r"gender|\bsex\b|\bmales?\b|\bfemales?\b|\bmen\b|\bwomen\b"), ("age", r"\bages?\b|\baged\b"))
+_CLEAR_NAMES = dict(gender="gender", age="age", vehicle_age="vehicle age", vehicle_damage="vehicle damage", previously_insured="insurance history",
+                    premium="premium", regions="region", channels="channel")
+
+
+def rule_clear(q: str) -> list[str]:
+    """Which individual filters the visitor wants removed ("remove the age filter", "drop damage and premium")."""
+    t = " " + q.lower().replace("\u2019", "'") + " "
+    parts = re.split(r"[,;.]|\b(?:but|then|while|keeping|keep)\b|\band\b(?=\s+(?:show|only|keep|set|apply|filter|add|include|just|also))", t)
+    out: list[str] = []
+    for part in parts:
+        if not re.search(_CLEAR_VERB, part):
+            continue
+        for key, pat in _CLEAR_KEYS:  # "vehicle age" is cut out first so it is not also read as the person's age
+            m = re.search(pat, part)
+            if m:
+                if key not in out:
+                    out.append(key)
+                part = part[:m.start()] + " " + part[m.end():]
+    return out
 
 
 DEMO = "Show young customers with a damaged vehicle who are not yet insured"
@@ -709,8 +749,10 @@ def chat_widget(d: pd.DataFrame, total: int, base_rate_all: float, defaults: dic
 
 CHAT_JS = r"""
 (function(){
-  var p = window.parent; if (!p || p.__xsChatSave) return; p.__xsChatSave = 1;
+  var p = window.parent; if (!p || p.__xsChatVer === 3) return; p.__xsChatVer = 3;
   var code = '(' + function(){
+    if (window.__xsChatT) window.__xsChatT.forEach(clearInterval);
+    window.__xsChatT = [];
     var sig = '';
     function save(){
       if (document.hidden) return;
@@ -729,13 +771,15 @@ CHAT_JS = r"""
       var cb = document.getElementById('xs-chat-toggle'); if (!cb || !cb.checked || document.hidden) return;
       var log = document.querySelector('.chat-log'); if (!log || log.querySelector('.typing')) return;
       var me = log.querySelector('.bub.me'); if (!me) return;  // newest first in the DOM
-      var first = log.firstElementChild, sg = log.children.length + ':' + ((first && first.getAttribute('data-t')) || '').length;
+      var sg = [].map.call(log.children, function(e){ return (e.getAttribute('data-t') || '').length; }).join(',');
       if (sg === ssig) return; ssig = sg;
-      var lr = log.getBoundingClientRect(), k = lr.height / (log.offsetHeight || 1) || 1;
-      log.scrollTop += (me.getBoundingClientRect().top - lr.top) / k - 10;
+      var go = function(){
+        var lr = log.getBoundingClientRect(), k = lr.height / (log.offsetHeight || 1) || 1;
+        log.scrollTop += (me.getBoundingClientRect().top - lr.top) / k - 10;
+      };
+      go(); setTimeout(go, 400);  // once now, once after the layout has settled
     }
-    setInterval(save, 1500);
-    setInterval(pos, 250);
+    window.__xsChatT.push(setInterval(save, 1500), setInterval(pos, 250));
   } + ')();';
   var s = p.document.createElement('script'); s.text = code; p.document.head.appendChild(s);
 })();
@@ -772,15 +816,26 @@ def _parse_json(text: str):
         return None
 
 
+_KEY_TO_SESSION = dict(gender="f_gender", age="f_age", vehicle_age="f_vage", vehicle_damage="f_dmg", previously_insured="f_prev",
+                       premium="f_prem", regions="f_region", channels="f_channel")
+
+
 def _filter_reply(changes: dict, reset: bool, defaults: dict) -> tuple[str, dict | None]:
     """Confirmation text plus the complete set of filter values to apply on the next run (None = nothing to apply)."""
-    if not changes and not reset:
-        return ("I couldn't turn that into filters. Try something like \u201cmales aged 30 to 45 with a damaged vehicle\u201d "
-                "or \u201cnot yet insured, region 28\u201d."), None
+    changes = dict(changes)
+    cleared = changes.pop("__clear__", [])
+    if not changes and not reset and not cleared:
+        return ("I couldn't turn that into filters. Try something like \u201cmales aged 30 to 45 with a damaged vehicle\u201d, "
+                "\u201cnot yet insured, region 28\u201d or \u201cremove the age filter\u201d."), None
     base = dict(defaults) if reset else _current_state(defaults)
+    for name in cleared:  # remove just these filters, keep every other one
+        base[_KEY_TO_SESSION[name]] = defaults[_KEY_TO_SESSION[name]]
     new = {**base, **changes}
-    text = ("Filters cleared. Showing **all customers**." if reset and not changes
-            else f"Done. Now showing: **{describe(new, defaults)}**.")
+    gone = ", ".join(_CLEAR_NAMES[n] for n in cleared)
+    if reset and not changes:
+        text = "Filters cleared. Showing **all customers**."
+    else:
+        text = (f"Removed the {gone} filter. " if cleared else "") + f"Now showing: **{describe(new, defaults)}**."
     return text + " Close this chat to see the dashboard.", new
 
 
@@ -840,7 +895,10 @@ def _panel(d, total, base_rate_all, defaults, model, opts):
                     elif obj.get("intent") == "reset":
                         reply, to_apply = _filter_reply({}, True, defaults)
                     elif obj.get("intent") == "filter":
-                        reply, to_apply = _filter_reply(sanitize(obj.get("filters") or {}, opts), bool(obj.get("reset")), defaults)
+                        spec_llm = dict(obj.get("filters") or {})
+                        if obj.get("clear") and "clear" not in spec_llm:
+                            spec_llm["clear"] = obj["clear"]
+                        reply, to_apply = _filter_reply(sanitize(spec_llm, opts), bool(obj.get("reset")), defaults)
                     else:
                         reply = str(obj.get("reply") or "").strip() or "I couldn't find that in the dashboard."
                 except ChatError as e:
