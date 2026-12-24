@@ -566,10 +566,8 @@ html.xs-fading [data-testid="stPlotlyChart"], html.xs-fading .gauge-wrap, html.x
   .stApp:has([data-testid="stSidebar"][data-collapsed="true"]) [data-testid="stMain"] .block-container > [data-testid="stVerticalBlock"]{ animation:pg-a .5s ease-out; }
   .stApp:has([data-testid="stSidebar"][data-collapsed="false"]) [data-testid="stMain"] .block-container > [data-testid="stVerticalBlock"]{ animation:pg-b .5s ease-out; }
   [data-testid="stExpandSidebarButton"]{ animation:xs-fade .4s ease .2s backwards; }
-  /* collapsed: the expand control is a slim handle on the left edge (inside the page gutter), so the title keeps its alignment with the tabs below */
-  [data-testid="stExpandSidebarButton"]{ top:20px; left:8px; width:20px !important; height:46px !important; min-width:20px !important; min-height:46px !important;
-    border-radius:0 14px 14px 0 !important; border-left:0 !important; box-shadow:4px 6px 14px -6px rgba(231,59,19,.8), 0 0 12px rgba(255,90,30,.35); }
-  [data-testid="stExpandSidebarButton"] svg, [data-testid="stExpandSidebarButton"] span{ width:15px !important; height:15px !important; font-size:15px !important; }
+  /* collapsed: the expand control is the same round button as on phones (38px, top-left); it sits above the page title, never over it */
+  .stApp:has([data-testid="stExpandSidebarButton"]) [data-testid="stMain"] .block-container{ padding-top:38px !important; }
 }
 @media (prefers-reduced-motion:reduce){ [data-testid="stSidebar"], [data-testid="stExpandSidebarButton"], [data-testid="stMain"] .block-container > [data-testid="stVerticalBlock"]{ transition:none !important; animation:none !important; } }
 
