@@ -546,7 +546,7 @@ html.xs-fading [data-testid="stPlotlyChart"], html.xs-fading .gauge-wrap, html.x
     box-shadow:0 6px 16px -4px rgba(231,59,19,.8), 0 0 14px rgba(255,90,30,.4); pointer-events:auto; cursor:pointer; }
   [data-testid="stExpandSidebarButton"]{ position:fixed; top:20px; left:22px; z-index:1000003; }
   [data-testid="stExpandSidebarButton"] *, [data-testid="stSidebarCollapseButton"] button *{ color:#fff !important; fill:#fff !important; }
-  [data-testid="stSidebarHeader"]{ display:flex !important; justify-content:flex-end; align-items:center; height:56px; min-height:56px; padding:8px 12px 0 12px; }
+  [data-testid="stSidebarHeader"]{ display:flex !important; justify-content:flex-end; align-items:center; height:56px; min-height:56px; padding:8px 2px 0 12px; }
   [data-testid="stSidebarHeader"] [data-testid="stLogoSpacer"]{ display:none; }
   [data-testid="stSidebarCollapseButton"]{ display:flex !important; }
 }
