@@ -690,3 +690,7 @@ html.xs-fading [data-testid="stPlotlyChart"], html.xs-fading .gauge-wrap, html.x
 .st-key-chat_chips::-webkit-scrollbar{ display:none; }
 .st-key-chat_chips [data-testid="stElementContainer"]{ flex:0 0 auto; }
 .st-key-chat_chips button{ white-space:nowrap; }
+
+/* each question stays pinned to the top while its long answer is read (pure CSS, no script needed) */
+.chat-log .pair{ display:flex; flex-direction:column; gap:8px; flex:none; }
+.chat-log .pair > .bub.me{ position:sticky; top:0; z-index:2; box-shadow:0 6px 14px -6px rgba(0,0,0,.55); }

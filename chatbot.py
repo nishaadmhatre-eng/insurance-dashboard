@@ -728,17 +728,23 @@ HEAD_HTML = ('<div class="chat-head"><span class="chat-badge">{}</span><div clas
 
 
 def _log_html(msgs: list[dict], typing: bool = False) -> str:
-    items = []
-    if not msgs and not typing:
-        items.append('<div class="bub bot"><p>Hi! Ask me about the numbers, or tell me what to show, like \u201cfemales under 30 with damaged vehicles\u201d, and I will set the filters for you.</p></div>')
+    """Each question and its answer(s) form one 'pair'. Pairs are newest-first in the DOM; CSS (column-reverse) keeps the log scrolled to the
+    latest one, and pins a question to the top while its (long) answer is being read, so you always see what was asked."""
+    pairs: list[list[str]] = []
     for m in msgs:
         cls = "me" if m["role"] == "user" else "bot"
         raw = html.escape(m["text"], quote=True)
-        items.append(f'<div class="bub {cls}" data-r="{cls}" data-t="{raw}">{_fmt(m["text"]) if cls == "bot" else "<p>" + html.escape(m["text"]) + "</p>"}</div>')
+        item = f'<div class="bub {cls}" data-r="{cls}" data-t="{raw}">{_fmt(m["text"]) if cls == "bot" else "<p>" + html.escape(m["text"]) + "</p>"}</div>'
+        if cls == "me" or not pairs:
+            pairs.append([])
+        pairs[-1].append(item)
     if typing:
-        items.append('<div class="bub bot typing"><i></i><i></i><i></i></div>')
-    # newest first in the DOM + column-reverse in CSS = the log always sits scrolled to the latest message
-    return '<div class="chat-log" role="log" aria-live="polite">' + "".join(reversed(items)) + "</div>"
+        if not pairs:
+            pairs.append([])
+        pairs[-1].append('<div class="bub bot typing"><i></i><i></i><i></i></div>')
+    if not pairs:
+        pairs.append(['<div class="bub bot"><p>Hi! Ask me about the numbers, or tell me what to show, like \u201cfemales under 30 with damaged vehicles\u201d, and I will set the filters for you.</p></div>'])
+    return '<div class="chat-log" role="log" aria-live="polite">' + "".join('<div class="pair">' + "".join(pr) + "</div>" for pr in reversed(pairs)) + "</div>"
 
 
 # ---------------------------------------------------------------- the widget
@@ -757,7 +763,7 @@ CHAT_JS = r"""
     function save(){
       if (document.hidden) return;
       var log = document.querySelector('.chat-log'); if (!log || log.querySelector('.typing')) return;
-      var b = [].slice.call(log.querySelectorAll('.bub[data-r]')).reverse(); if (!b.length) return;
+      var b = []; [].slice.call(log.children).reverse().forEach(function(pr){ [].forEach.call(pr.querySelectorAll('.bub[data-r]'), function(e){ b.push(e); }); }); if (!b.length) return;
       var s = b.length + ':' + (b[b.length-1].getAttribute('data-t') || '').length; if (s === sig) return; sig = s;
       var m = b.slice(-6).map(function(e){ return {r: e.getAttribute('data-r') === 'me' ? 'u' : 'a', t: (e.getAttribute('data-t') || '').slice(0, 500)}; });
       var enc; while (m.length) { enc = encodeURIComponent(JSON.stringify(m)); if (enc.length <= 6000) break; m.shift(); }
@@ -771,11 +777,11 @@ CHAT_JS = r"""
       var cb = document.getElementById('xs-chat-toggle'); if (!cb || !cb.checked || document.hidden) return;
       var log = document.querySelector('.chat-log'); if (!log || log.querySelector('.typing')) return;
       var me = log.querySelector('.bub.me'); if (!me) return;  // newest first in the DOM
-      var sg = [].map.call(log.children, function(e){ return (e.getAttribute('data-t') || '').length; }).join(',');
+      var sg = [].map.call(log.querySelectorAll('.bub'), function(e){ return (e.getAttribute('data-t') || '').length; }).join(',');
       if (sg === ssig) return; ssig = sg;
       var go = function(){
         var lr = log.getBoundingClientRect(), k = lr.height / (log.offsetHeight || 1) || 1;
-        log.scrollTop += (me.getBoundingClientRect().top - lr.top) / k - 10;
+        log.scrollTop += ((me.parentElement || me).getBoundingClientRect().top - lr.top) / k - 10;  // top of the pair (the question is pinned, so use its pair)
       };
       go(); setTimeout(go, 400);  // once now, once after the layout has settled
     }
