@@ -359,16 +359,15 @@ def _post(url: str, headers: dict, body: dict, timeout: float = TIMEOUT) -> dict
 
 
 SYSTEM_JSON = """
-You can also change the dashboard's filters for the visitor. Reply with ONE JSON object and nothing else:
-{"intent": "answer" | "filter" | "reset", "reply": "<short answer, only for intent answer>", "filters": {...}}
-- intent "filter": the visitor asks to show / filter / narrow / focus on certain customers. Put ONLY the filters to change in "filters"; all others stay as they are.
-- intent "reset": the visitor wants ALL filters cleared. To remove only some filters and keep the rest, use intent "filter" with "clear": [names of the filters to remove] (names: gender, age, vehicle_age, vehicle_damage, previously_insured, premium, regions, channels); the filters not named stay as they are.
-- intent "answer": anything else (questions about the numbers).
+You can also change the dashboard's filters for the visitor. Answer normally in plain text. ONLY when the visitor asks to show / filter / narrow / focus on certain customers, or to remove / reset filters, reply with a SINGLE line and nothing else, in exactly this form:
+ACTION {"filters": {...}, "clear": [...], "reset": false}
+- "filters": ONLY the filters to change; all others stay as they are.
+- "reset": true only if the visitor wants ALL filters cleared. To remove only some filters, put their names in "clear" (names: gender, age, vehicle_age, vehicle_damage, previously_insured, premium, regions, channels); filters not named stay.
 Allowed filter keys: gender (list from "Female","Male"); age ([min,max], between {age0} and {age1}); vehicle_age (list from {vages});
 vehicle_damage (list from "Yes","No"); previously_insured (list from "Yes","No"; "not yet insured" = ["No"]); premium ([min,max] annual premium between {p0} and {p1}; "low" is up to {q1}, "high" is from {q3});
 regions (list of region numbers, [] = all); channels (list of channel numbers, [] = all).
 Vague terms: young = age [20,35]; middle aged = [36,55]; senior = [56,85]; likely buyers = vehicle_damage ["Yes"] and previously_insured ["No"].
-Use region/channel numbers only when the visitor gives them. Never put anything but the keys above in "filters", plus optionally "clear".
+Use region/channel numbers only when the visitor gives them. For questions, never use ACTION and never output JSON: just write the answer once, in short plain sentences.
 """
 
 
@@ -483,19 +482,15 @@ def ask_llm(prov: dict, history: list[dict], facts: str, opts: dict | None = Non
     if prov["kind"] in ("gemini", "vertex"):
         contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["text"]}]} for m in history]
         gen = {"temperature": 0.2 if as_json else 0.3, "maxOutputTokens": 1200}
-        if as_json:
-            gen["responseMimeType"] = "application/json"
         data = _gemini_ask(prov, {"system_instruction": {"parts": [{"text": sys_prompt}]}, "contents": contents, "generationConfig": gen})
         try:
-            text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+            text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"] if not p.get("thought"))
         except (KeyError, IndexError, TypeError) as e:
             raise ChatError("The assistant had nothing to say about that. Try rephrasing.", "empty candidates") from e
     else:
         msgs = [{"role": "system", "content": sys_prompt}] + [
             {"role": "user" if m["role"] == "user" else "assistant", "content": m["text"]} for m in history]
         body = {"model": prov["model"], "messages": msgs, "temperature": 0.2 if as_json else 0.3, "max_tokens": 800}
-        if as_json:
-            body["response_format"] = {"type": "json_object"}
         data = _post(f"{prov['url'].rstrip('/')}/chat/completions", {"Authorization": f"Bearer {prov['key']}"}, body)
         try:
             text = data["choices"][0]["message"]["content"]
@@ -856,6 +851,53 @@ def _parse_json(text: str):
         return None
 
 
+def _dedupe(text: str) -> str:
+    """Drop paragraphs / bullet lines that repeat an earlier one, so a doubled answer never shows twice."""
+    seen, out = set(), []
+    for line in text.split("\n"):
+        key = re.sub(r"[^a-z0-9]+", " ", line.lower()).strip()
+        if len(key) >= 25:
+            if key in seen:
+                continue
+            seen.add(key)
+        out.append(line)
+    t = "\n".join(out)
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
+
+
+def _clean_text(t: str) -> str:
+    t = re.sub(r"```[a-zA-Z]*", "", t).replace("```", "")
+    t = re.sub(r'^\s*(?:[">}\]]+\s*)+$', "", t, flags=re.M)      # stray lines made only of quote / bracket debris
+    t = re.sub(r'\s*(?:"\s*[>}\]]+|[>}\]]+\s*")+\s*$', "", t)  # trailing debris such as  ">  or  "}
+    return _dedupe(t)
+
+
+def interpret_reply(raw: str):
+    """-> ("action", obj) or ("text", cleaned). Never returns raw JSON-ish debris as text."""
+    t = raw.strip()
+    t = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", t).strip()
+    if t.upper().startswith("ACTION"):
+        obj = _parse_json(t)
+        return ("action", obj) if obj is not None else ("text", "I couldn't turn that into filters. Try something like \u201cmales aged 30 to 45 with a damaged vehicle\u201d or \u201cremove the age filter\u201d.")
+    if t.startswith("{"):  # older JSON style
+        obj = _parse_json(t)
+        if obj is not None:
+            if obj.get("intent") in ("filter", "reset"):
+                if obj.get("intent") == "reset":
+                    obj = {"reset": True}
+                else:
+                    obj = {"filters": obj.get("filters") or {}, "clear": obj.get("clear"), "reset": obj.get("reset")}
+                return "action", obj
+            return "text", _clean_text(str(obj.get("reply") or "")) or "I couldn't find that in the dashboard."
+        m = re.search(r'"reply"\s*:\s*"((?:[^"\\]|\\.)*)', t, flags=re.S)
+        if m:
+            try:
+                return "text", _clean_text(json.loads('"' + m.group(1) + '"'))
+            except ValueError:
+                return "text", _clean_text(m.group(1).replace("\\n", "\n"))
+    return "text", _clean_text(t) or "I couldn't find that in the dashboard."
+
+
 _KEY_TO_SESSION = dict(gender="f_gender", age="f_age", vehicle_age="f_vage", vehicle_damage="f_dmg", previously_insured="f_prev",
                        premium="f_prem", regions="f_region", channels="f_channel")
 
@@ -916,6 +958,10 @@ def _panel(d, total, base_rate_all, defaults, model, opts):
         else:
             used = st.session_state.get("chat_used", 0)
             spec, rs = rule_filters(question, opts)
+            if question.strip().lower() == "/raw":
+                msgs.append({"role": "assistant", "text": "Last raw model output:\n\n" + (st.session_state.get("last_raw") or "(none yet)")})
+                log.markdown(_log_html(msgs), unsafe_allow_html=True)
+                return
             if question.strip().lower() == "/diag" and prov:
                 msgs.append({"role": "assistant", "text": diagnose(prov)})
                 log.markdown(_log_html(msgs), unsafe_allow_html=True)
@@ -929,18 +975,15 @@ def _panel(d, total, base_rate_all, defaults, model, opts):
                 st.session_state["chat_used"] = used + 1
                 try:
                     raw = ask_llm(prov, list(msgs[-HISTORY:]), facts_text(facts), opts)
-                    obj = _parse_json(raw)
-                    if obj is None:
-                        reply = raw
-                    elif obj.get("intent") == "reset":
-                        reply, to_apply = _filter_reply({}, True, defaults)
-                    elif obj.get("intent") == "filter":
+                    st.session_state["last_raw"] = raw[:3000]
+                    kind, obj = interpret_reply(raw)
+                    if kind == "action":
                         spec_llm = dict(obj.get("filters") or {})
                         if obj.get("clear") and "clear" not in spec_llm:
                             spec_llm["clear"] = obj["clear"]
                         reply, to_apply = _filter_reply(sanitize(spec_llm, opts), bool(obj.get("reset")), defaults)
                     else:
-                        reply = str(obj.get("reply") or "").strip() or "I couldn't find that in the dashboard."
+                        reply = obj
                 except ChatError as e:
                     if looks_like_filter:  # the plain-language rules can still do it
                         reply, to_apply = _filter_reply(sanitize(spec, opts), rs, defaults)
