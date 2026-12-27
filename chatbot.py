@@ -20,7 +20,7 @@ import requests
 import streamlit as st
 
 MAX_CHARS = 300          # longest question accepted
-SESSION_CAP = 20         # questions per visitor session that may reach the AI
+SESSION_CAP = 50         # questions per visitor session that may reach the AI
 DAILY_CAP = 400          # questions per day (all visitors) that may reach the AI - protects a free quota
 HISTORY = 6              # previous messages sent to the AI for context
 TIMEOUT = 40             # seconds
@@ -345,7 +345,7 @@ def _post(url: str, headers: dict, body: dict, timeout: float = TIMEOUT) -> dict
     except requests.RequestException as e:
         raise ChatError("I couldn't reach the assistant service.", type(e).__name__) from e
     if r.status_code == 429:
-        raise ChatError("The assistant is busy right now (free-tier limit). Please try again in a minute.", "HTTP 429")
+        raise ChatError("The assistant is out of free capacity for now (a free-tier limit). Please try again a little later.", "HTTP 429")
     if r.status_code in (401, 403):
         raise ChatError("The assistant isn't set up correctly (key rejected).", f"HTTP {r.status_code}: {_msg(r)}")
     if r.status_code == 404:
@@ -449,8 +449,9 @@ def _gemini_ask(prov: dict, body: dict) -> dict:
         except ChatError as e:
             last = e
             tried.append(f"{m}: {e.detail or 'error'} {dt.datetime.now().timestamp() - t0:.0f}s")
-            if e.detail == "HTTP 429" or e.detail.startswith(("HTTP 401", "HTTP 403")):
-                raise  # another model will not help
+            if e.detail.startswith(("HTTP 401", "HTTP 403")):
+                raise  # a rejected key is rejected for every model
+            # a 429 means THIS model's free quota is used up; each model has its own quota, so the loop moves on to the next one
             _GOOD_MODEL.pop(_ck(prov), None)
     raise ChatError(str(last), "; ".join(tried))
 

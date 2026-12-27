@@ -18,7 +18,7 @@ import predictor as P
 HERE = Path(__file__).resolve().parent
 st.set_page_config(page_title="Cross-Sell Insights", page_icon="🔶", layout="wide", initial_sidebar_state="expanded")
 
-NAV = ["Overview", "Customer Insights", "Channels & Regions", "Predict Purchase"]
+NAV = ["Overview", "Customer Insights", "Channels & Regions", "Predict Purchase", "Planner"]
 AGE_LABELS = ["25 & under", "26–35", "36–45", "46–55", "56–65", "66+"]
 PREM_LABELS = ["At floor (2.6k)", "2.6–25k", "25–35k", "35–45k", "45–60k", "60k+"]
 STOPS = ["#6B2208", "#C44D0A", "#FF4A1A", "#FF7A3D", "#FFB38A"]  # dark -> light (higher = brighter)
@@ -442,8 +442,8 @@ def sidebar_filters() -> pd.DataFrame:
         share = len(d) / TOTAL * 100
         share_txt = f"{share:.0f}%" if share >= 10 or share == 0 else f"{share:.1f}%"
         st.markdown(f'<div class="sel-count"><b>{len(d):,}</b> customers selected ({share_txt})</div>', unsafe_allow_html=True)
-        if st.session_state["nav"] == "Predict Purchase":
-            st.markdown('<div class="foot">Filters apply to the analytics tabs, not to the predictor.</div>'
+        if st.session_state["nav"] in ("Predict Purchase", "Planner"):
+            st.markdown('<div class="foot">Filters apply to the analytics tabs, not to the predictor or planner.</div>'
                         '<style>[data-testid="stSidebar"] [data-testid="stSlider"],[data-testid="stSidebar"] [data-testid="stMultiSelect"]{opacity:.45}</style>', unsafe_allow_html=True)
         st.button("Reset filters", on_click=reset_filters, width="stretch", key="reset")
         with st.container(key="promo"):
@@ -745,6 +745,9 @@ nav = st.session_state["nav"]
 
 if nav == "Predict Purchase":
     tab_predict()
+elif nav == "Planner":
+    import planner
+    planner.tab_planner()
 elif len(d) == 0:
     st.markdown('<div class="empty"><div style="font-size:34px">🔍</div><h3>No customers match these filters</h3>'
                 '<p>Widen the age or premium range, or press “Reset filters” in the sidebar.</p></div>', unsafe_allow_html=True)
