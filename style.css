@@ -714,3 +714,9 @@ html.xs-fading [data-testid="stPlotlyChart"], html.xs-fading .gauge-wrap, html.x
   html.xs-dark .st-key-planner [data-testid="stFileChip"] div, html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stFileChip"] div{ color:var(--muted); }
   html.xs-dark .st-key-planner [data-testid="stFileChipName"], html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stFileChipName"]{ color:var(--text) !important; }
 }
+
+/* Planner tab: example questions as left-aligned chips inside the card */
+.st-key-planner_examples button{ justify-content:flex-start !important; min-height:44px; padding:8px 14px !important; font-size:13.5px !important; }
+.st-key-planner_examples button p{ text-align:left !important; }
+.st-key-planner_examples [data-testid="stElementContainer"]{ margin-bottom:-4px; }
+.st-key-card_planner_ask [data-testid="stAlert"]{ margin-top:10px; }

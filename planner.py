@@ -1,6 +1,6 @@
 """Planner tab: ask the campaign-planner agent a question; shows its answer, a verification badge and every step it took."""
 from __future__ import annotations
-import json, os, time
+import html, json, os, time
 from datetime import date
 import streamlit as st
 
@@ -100,6 +100,16 @@ def _found(tool, o) -> str:
     return "Got the figures it needed."
 
 
+def _head(title: str, sub: str = "") -> None:
+    """Card title and sub-line, the same markup the other tabs use (app.card_head)."""
+    st.markdown(f'<div class="card-title">{html.escape(title)}</div>' + (f'<div class="card-sub">{html.escape(sub)}</div>' if sub else ""),
+                unsafe_allow_html=True)
+
+
+def _label(text: str) -> None:
+    st.markdown(f'<div class="block-label">{html.escape(text)}</div>', unsafe_allow_html=True)
+
+
 def _set_example(text):
     st.session_state["planner_q"] = text
 
@@ -151,35 +161,36 @@ def _table_html(out) -> str:
 def _upload_box():
     """Score a customer file with the model and offer a ranked download. Plain scoring, no AI service involved."""
     import pandas as pd
-    st.divider()
-    st.markdown("### Score your own customers")
-    st.caption("Upload a CSV of customers and get it back ranked by how likely each is to buy, with the best ones marked for calling. "
-               "Required columns: Gender, Age, Driving_License, Region_Code, Previously_Insured, Vehicle_Age, Vehicle_Damage, Annual_Premium, Policy_Sales_Channel. "
-               "Your file is used only to score it and is not stored.")
-    up = st.file_uploader("Customer file (CSV)", type=["csv"], key="score_up")
-    if up is None:
-        return
-    import scoring
-    try:
-        df = pd.read_csv(up)
-    except Exception:
-        st.error("That file could not be read as a CSV.")
-        return
-    problems = scoring.check(df)
-    if problems:
-        for p in problems:
-            st.error(p)
-        return
-    n = st.number_input("How many customers can you call?", min_value=1, max_value=len(df), value=max(1, min(5000, len(df) // 10)), step=100, key="score_n")
-    scored = scoring.score_file(df)
-    sm = scoring.summary(scored, int(n))
-    st.markdown(f"Phone the **{sm['calls']:,}** highest-ranked of your **{sm['customers']:,}** customers. "
-                f"The model expects about **{sm['expected_buyers']:,.0f}** buyers (**{sm['hit_rate'] * 100:.1f}%** of those calls), "
-                f"against roughly {sm['average_hit_rate_everyone'] * 100:.1f}% if you called customers at random.")
-    st.caption("This is an estimate from the model's calibrated probabilities, not a promise.")
-    out = scoring.call_list(scored, int(n))
-    st.markdown(_table_html(out), unsafe_allow_html=True)
-    st.download_button("Download the ranked list (CSV)", data=out.to_csv(index=False), file_name="ranked_customers.csv", mime="text/csv", key="score_dl")
+    with st.container(key="card_planner_score"):
+        _head("Score your own customers", "Upload a CSV of customers and get it back ranked by how likely each is to buy, with the best ones marked for calling. "
+              "Your file is used only to score it and is not stored.")
+        st.caption("Required columns: Gender, Age, Driving_License, Region_Code, Previously_Insured, Vehicle_Age, Vehicle_Damage, Annual_Premium, Policy_Sales_Channel.")
+        _label("Your file")
+        up = st.file_uploader("Customer file (CSV)", type=["csv"], key="score_up", label_visibility="collapsed")
+        if up is None:
+            return
+        import scoring
+        try:
+            df = pd.read_csv(up)
+        except Exception:
+            st.error("That file could not be read as a CSV.")
+            return
+        problems = scoring.check(df)
+        if problems:
+            for p in problems:
+                st.error(p)
+            return
+        _label("Your call list")
+        n = st.number_input("How many customers can you call?", min_value=1, max_value=len(df), value=max(1, min(5000, len(df) // 10)), step=100, key="score_n")
+        scored = scoring.score_file(df)
+        sm = scoring.summary(scored, int(n))
+        st.markdown(f"Phone the **{sm['calls']:,}** highest-ranked of your **{sm['customers']:,}** customers. "
+                    f"The model expects about **{sm['expected_buyers']:,.0f}** buyers (**{sm['hit_rate'] * 100:.1f}%** of those calls), "
+                    f"against roughly {sm['average_hit_rate_everyone'] * 100:.1f}% if you called customers at random.")
+        st.caption("This is an estimate from the model's calibrated probabilities, not a promise.")
+        out = scoring.call_list(scored, int(n))
+        st.markdown(_table_html(out), unsafe_allow_html=True)
+        st.download_button("Download the ranked list (CSV)", data=out.to_csv(index=False), file_name="ranked_customers.csv", mime="text/csv", key="score_dl")
 
 
 def tab_planner():
@@ -188,47 +199,44 @@ def tab_planner():
 
 
 def _tab_planner():
-    st.markdown("### Campaign planner")
-    st.caption("Ask a planning question in plain English. The agent looks up the real numbers with its own tools "
-               "(it cannot guess them), and every figure in its answer is checked against those results. "
-               "Strategy results are measured on customers the model never trained on.")
-
     key = _secret("GEMINI_API_KEY")
-    if not key:
-        st.info("The question box needs a free Gemini key. Add GEMINI_API_KEY to the app's secrets to switch it on.")
-        _upload_box()
-        return
-
-    st.markdown("**Try one:**")
-    for i, ex in enumerate(EXAMPLES):
-        st.button(ex, key=f"ex{i}", on_click=_set_example, args=(ex,), width="stretch")
-    st.text_area("Your question", key="planner_q", height=90, max_chars=300,
-                 placeholder="e.g. I have 8,000 calls. Who should I call first?")
-    used = st.session_state.get("planner_used", 0)
-    st.button("Ask the planner", type="primary", on_click=_ask, key="planner_go",
-              disabled=used >= SESSION_CAP)
-    left_box = st.empty()
-
-    q = st.session_state.pop("planner_run", None)
-    if q:
-        if used >= SESSION_CAP:
-            st.warning("You've used this session's questions. Refresh the page to start a new session.")
-        elif _daily_left() <= 0:
-            st.warning("The planner has reached its daily limit. Please try again tomorrow.")
+    q = None
+    with st.container(key="card_planner_ask"):
+        _head("Campaign planner", "Ask a planning question in plain English. The planner looks up the real numbers in your data, and every figure "
+              "in its answer is checked against them. Strategy results are measured on customers the model never trained on.")
+        if not key:
+            st.info("The question box needs a free Gemini key. Add GEMINI_API_KEY to the app's secrets to switch it on.")
         else:
-            st.session_state["planner_used"] = used + 1
-            _daily()["n"] += 1
-            import agent  # local import: loads data/model only when the tab is first used
-            with st.spinner("Looking up the data…"):
-                try:
-                    res = agent.run_agent(q, key, max_steps=6, max_seconds=60, verbose=False)
-                except Exception:   # never show raw errors (they could carry request details)
-                    res = {"status": "model_error", "answer": "", "steps": 0, "seconds": 0, "trace": [], "verification": {}}
-            st.session_state["planner_result"] = {"q": q, **res}
-    left_box.caption(f"{max(0, SESSION_CAP - st.session_state.get('planner_used', 0))} question(s) left in this session.")
+            _label("Try one")
+            with st.container(key="planner_examples"):
+                for i, ex in enumerate(EXAMPLES):
+                    st.button(ex, key=f"ex{i}", on_click=_set_example, args=(ex,), width="stretch")
+            _label("Your question")
+            st.text_area("Your question", key="planner_q", height=90, max_chars=300, label_visibility="collapsed",
+                         placeholder="e.g. I have 8,000 calls. Who should I call first?")
+            used = st.session_state.get("planner_used", 0)
+            st.button("Ask the planner", type="primary", on_click=_ask, key="planner_go", disabled=used >= SESSION_CAP)
+            left_box = st.empty()
+            q = st.session_state.pop("planner_run", None)
+            if q:
+                if used >= SESSION_CAP:
+                    st.warning("You've used this session's questions. Refresh the page to start a new session.")
+                elif _daily_left() <= 0:
+                    st.warning("The planner has reached its daily limit. Please try again tomorrow.")
+                else:
+                    st.session_state["planner_used"] = used + 1
+                    _daily()["n"] += 1
+                    import agent  # local import: loads data/model only when the tab is first used
+                    with st.spinner("Looking up the data…"):
+                        try:
+                            res = agent.run_agent(q, key, max_steps=6, max_seconds=60, verbose=False)
+                        except Exception:   # never show raw errors (they could carry request details)
+                            res = {"status": "model_error", "answer": "", "steps": 0, "seconds": 0, "trace": [], "verification": {}}
+                    st.session_state["planner_result"] = {"q": q, **res}
+            left_box.caption(f"{max(0, SESSION_CAP - st.session_state.get('planner_used', 0))} question(s) left in this session.")
     res = st.session_state.get("planner_result")
-    if res:
-        st.divider()
-        st.markdown(f"**Question:** {res['q']}")
-        _render(res)
+    if res and key:
+        with st.container(key="card_planner_answer"):
+            _head("Answer", res["q"])
+            _render(res)
     _upload_box()
