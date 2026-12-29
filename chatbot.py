@@ -32,6 +32,23 @@ VERTEX_URL = "https://aiplatform.googleapis.com/v1/publishers/google"  # keys th
 
 # ---- Facts about HOW YOUR MODEL WAS BUILT. The assistant uses these to explain predictions. Add your own lines here (one per line, plain English).
 # Only write things that are true for your model; the assistant will repeat them as fact.
+PLANNER_NOTES = [
+    "The Planner tab has two parts. (1) 'Campaign planner': the visitor types a planning question in plain English (for example 'I have 5,000 calls, who should I phone?') and an AI agent answers it. "
+    "(2) 'Score your own customers': the visitor uploads a CSV of customers and downloads it ranked by predicted chance of buying, with the top N marked Call = Yes. The sidebar filters do not apply to this tab.",
+    "How the planner was built: the agent (Google Gemini, using function calling) is not allowed to invent numbers. It looks them up with six small data tools (overall stats, response rates by group, the model's score for a segment, "
+    "expected buyers for a calling strategy, a comparison of strategies, and plain-language call profiles). A separate checker then verifies that every figure in the answer appears in the question or in a tool result; "
+    "if one does not, the agent must correct it once, otherwise the answer carries a warning. It has step and time limits, and it says so when it cannot answer (for example it cannot forecast, because the data has no dates).",
+    "Strategies it compares for a call budget: (a) score customers with the prediction model and phone the highest scores first; (b) a simple rule, phone customers with a damaged vehicle who are not yet insured; (c) random calling. "
+    "These results are measured on 76,222 customers the model never trained on.",
+    "Evidence: on those held-out customers the model's top-scored calls reach about a 49% hit rate at roughly 1,900 calls and about 35% when calling the top 20% of customers, against about 25% for the simple rule and about 12% for random calling; "
+    "the model beat both in all 24 subgroups tested. For 5,000 calls: model scoring about 46% (about 2,305 buyers), plain-language profiles about 36%, the rule about 25%, random about 12%. "
+    "The agent passed 72 of 72 test runs in one round and 49 of 52 in the latest one (the misses were an over-strict test and a prompt fix).",
+    "The plain-language call profiles (for example 'damaged vehicle, not yet insured, aged 28 to 38, premium above 15,100') come from a small decision tree on six easy facts: vehicle damage, insured status, age, vehicle age, annual premium and gender. "
+    "They are simpler than the full model, so they reach about 36% where the model reaches about 46%. That is why the upload box scores a whole file with the real model.",
+    "Limits and safety: everything comes from historical data, not a forecast. The free AI plan limits how many questions can be asked (5 per visit for the planner). An uploaded file is scored in memory and not stored; it can have up to 200,000 rows and needs the columns "
+    "Gender, Age, Driving_License, Region_Code, Previously_Insured, Vehicle_Age, Vehicle_Damage, Annual_Premium and Policy_Sales_Channel.",
+]
+
 MODEL_NOTES = [
     "The model is an XGBoost classifier whose outputs are calibrated (isotonic calibration, checked with 5-fold cross-validation), so a prediction of 35% is meant to behave like a real probability.",
     "It uses nine inputs: gender, age, driving licence, previously insured, vehicle age, vehicle damage, annual premium, sales channel (grouped) and region (grouped). "
@@ -136,7 +153,9 @@ def _rates(d: pd.DataFrame, col: str, label: str, min_n: int = 100, top: int | N
 
 def tab_facts(d: pd.DataFrame, tab: str | None, base: pd.DataFrame | None = None) -> tuple[str, list[str]]:
     """The figures behind the charts on the tab the visitor is looking at (kept short on purpose)."""
-    tab = tab if tab in ("Overview", "Customer Insights", "Channels & Regions", "Predict Purchase") else "Overview"
+    tab = tab if tab in ("Overview", "Customer Insights", "Channels & Regions", "Predict Purchase", "Planner") else "Overview"
+    if tab == "Planner":
+        return tab, ["This tab is the campaign planner (ask a planning question in plain English, or upload a customer file to rank it). Sidebar filters do not apply here, and it shows no charts of the filtered data. See the notes about the Planner tab."]
     if tab == "Predict Purchase":
         return tab, ["This tab is the purchase-probability predictor: the visitor describes one customer and gets a probability. "
                      "Sidebar filters do not apply here, and it shows no charts of the filtered data."]
@@ -213,6 +232,8 @@ def facts_text(f: dict) -> str:
     if tc:
         L.append("- Sales channel works the same way: only the 5 biggest channels (" + ", ".join(map(str, tc)) + ") are separate values; every other channel is grouped as 'Others', so two different 'Others' channels give the same prediction.")
     L += [f"- {x}" for x in MODEL_NOTES]
+    L.append("ABOUT THE PLANNER TAB AND HOW IT WAS BUILT (the dashboard DOES have a Planner tab; use these notes for any question about it, its agent, the upload box, or how it was made):")
+    L += [f"- {x}" for x in PLANNER_NOTES]
     L.append(f"Prediction tab: a calibrated XGBoost model estimates each customer's chance of saying yes. The average customer is about "
              f"{_pct(m['base_rate'])}; a customer is flagged 'likely' at {_pct(m['threshold'])} or more.")
     return "\n".join(L)
@@ -243,8 +264,14 @@ def local_answer(topic: str, f: dict) -> str:
             a, n, r = f["channels"][0]
             parts.append(f"- Best sales channel: **{a}** at {_pct(r)}.")
         return "Start with the customers most likely to say yes:\n" + "\n".join(parts)
+    if topic == "planner":
+        return ("The **Planner** tab helps plan a calling campaign. You can **ask a question in plain English** (for example 'I have 5,000 calls, who should I phone?') and an AI agent answers using the real numbers: "
+                "it looks them up with six small data tools, and a checker verifies that every figure in its answer comes from the data. You can also **upload a customer CSV** and download it ranked by chance of buying, with the best customers marked for calling. "
+                "On customers the model never saw, calling the model's top scores reaches about 46% at 5,000 calls, against about 25% for a simple rule and 12% for random calling. It only knows past data, so it cannot forecast.")
     if topic == "tab":
         tab, lines = f["tab"]
+        if tab == "Planner":
+            return local_answer("planner", f)
         return f"On the **{tab}** tab (current filters):\n" + "\n".join(f"- {x}" for x in lines)
     if topic == "channel":
         return "Best sales channels in this view:\n" + "\n".join(f"- **{a}**: {_pct(r)} ({n:,} customers)" for a, n, r in f["channels"][:5])
@@ -260,7 +287,7 @@ def local_answer(topic: str, f: dict) -> str:
 
 def keyword_topic(q: str) -> str | None:
     q = q.lower()
-    for words, topic in ((("this tab", "current tab", "the charts", "the graphs", "this page", "summar"), "tab"), (("channel",), "channel"), (("region",), "region"), (("predict", "model", "probab", "xgboost", "work"), "model"),
+    for words, topic in ((("planner", "agent", "campaign planner", "upload", "call list", "ranked list", "score my", "score your", "who to call", "calling strategy"), "planner"), (("this tab", "current tab", "the charts", "the graphs", "this page", "summar"), "tab"), (("channel",), "channel"), (("region",), "region"), (("predict", "model", "probab", "xgboost", "work"), "model"),
                          (("target", "focus", "priorit", "who should"), "target"), (("best", "most", "highest", "segment", "group", "respond"), "best"),
                          (("rate", "response", "percent", "how many", "overall", "average"), "rate")):
         if any(w in q for w in words):
@@ -286,14 +313,14 @@ def _take_daily_slot() -> bool:
         return True
 
 
-SYSTEM = ("""You are the assistant inside the "Cross-Sell Insights" dashboard. Be friendly, plain-spoken and brief: at most about 80 words (up to about 120 only when asked to explain the project or how to use the dashboard). Start with the answer, no preamble, do not repeat the question, do not add closing offers. Use short bullets only for lists.
+SYSTEM = ("""You are the assistant inside the "Cross-Sell Insights" dashboard. Be friendly, plain-spoken and brief: at most about 80 words (up to about 120 only when asked to explain the project, how to use the dashboard, or how the Planner was built). Start with the answer, no preamble, do not repeat the question, do not add closing offers. Use short bullets only for lists.
 
 ABOUT THE PROJECT
 The dashboard studies customers of an insurance company who were offered vehicle insurance (a cross-sell). "Response = 1" means the customer said yes. It shows which kinds of customers say yes more often, and it can score one described customer with a prediction model. Assume the visitor knows nothing about the project: explain terms simply.
 
 HOW TO USE IT
-- Four tabs under the title: Overview (key numbers, loyalty, untapped market, vehicle age, insurance history x vehicle damage), Customer Insights (age, men vs women, annual premium), Channels & Regions (top 10 sales channels and regions), Predict Purchase (score one customer).
-- Sidebar filters: gender, age, vehicle age, vehicle damage, previously insured, annual premium, region, sales channel, plus a "Reset filters" button. They apply to the first three tabs, not to Predict Purchase. On a phone, open the sidebar with the » button at the top-left; on a laptop it can be collapsed.
+- Five tabs under the title: Overview (key numbers, loyalty, untapped market, vehicle age, insurance history x vehicle damage), Customer Insights (age, men vs women, annual premium), Channels & Regions (top 10 sales channels and regions), Predict Purchase (score one customer), Planner (ask a campaign-planning question in plain English, or upload a customer file and download it ranked).
+- Sidebar filters: gender, age, vehicle age, vehicle damage, previously insured, annual premium, region, sales channel, plus a "Reset filters" button. They apply to the first three tabs, not to Predict Purchase or Planner. On a phone, open the sidebar with the » button at the top-left; on a laptop it can be collapsed.
 - The visitor can also tell this chat what to show, for example "show females under 30 with damaged vehicles", and it sets the filters.
 - Tap the arrow on a KPI card to flip it for a short explanation. Top-right: the sun/moon switch changes light/dark mode and "Export filtered data (CSV)" downloads the current view. In Predict Purchase, pick an example customer or set the values, then press Predict.
 
@@ -313,7 +340,7 @@ Still decline, in one friendly sentence, questions that have nothing to do with 
 
 HONESTY RULES
 - Patterns are associations, not causes. Say "tends to", "is associated with"; never say a factor causes the outcome or that changing it would change someone's result.
-- You cannot run the model. For a what-if on one customer (for example changing vehicle damage from No to Yes), tell them to change that field in the Predict Purchase tab and press Predict, then compare the two probabilities. You may add what the data's response rates show, labelled as a pattern in the data, not as the model's prediction.
+- You cannot run the planner for the visitor: tell them to type the question in the Planner tab. You cannot run the model. For a what-if on one customer (for example changing vehicle damage from No to Yes), tell them to change that field in the Predict Purchase tab and press Predict, then compare the two probabilities. You may add what the data's response rates show, labelled as a pattern in the data, not as the model's prediction.
 - When asked why a prediction did or did not change, use the 'ABOUT HOW THE PREDICTION MODEL WAS BUILT' notes in the facts.
 - The dashboard does not show which factors the model weighs most. Do not claim to know; you can point to the response-rate differences as patterns the model may be using.
 - Always say whether a number is for the CURRENT VIEW (filters on) or for ALL CUSTOMERS. If filters are active and the visitor does not say which, answer for the current view, say so, and add the all-customers figure when you have it.
