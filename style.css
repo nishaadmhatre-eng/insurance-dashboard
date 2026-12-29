@@ -698,3 +698,19 @@ html.xs-fading [data-testid="stPlotlyChart"], html.xs-fading .gauge-wrap, html.x
 .pl-table th{ text-align:left; padding:9px 12px; background:var(--chip-bg); color:var(--label); font-weight:600; white-space:nowrap; }
 .pl-table td{ padding:8px 12px; border-top:1px solid var(--line); white-space:nowrap; }
 .pl-table tr:hover td{ background:var(--chip-soft); }
+
+/* Planner tab, dark app theme on a device in LIGHT mode: Streamlit then draws its own boxes light; make them follow the dark theme.
+   Inside the media query so dark-on-dark devices are untouched. */
+@media (prefers-color-scheme: light){
+  html.xs-dark .st-key-planner [data-testid="stTextAreaRootElement"], html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stTextAreaRootElement"]{ background:var(--input-bg) !important; border:1px solid var(--input-line) !important; border-radius:12px !important; }
+  html.xs-dark .st-key-planner [data-testid="stTextArea"] textarea, html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stTextArea"] textarea{ background:transparent !important; color:var(--text) !important; -webkit-text-fill-color:var(--text) !important; }
+  html.xs-dark .st-key-planner [data-testid="stTextArea"] textarea::placeholder, html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stTextArea"] textarea::placeholder{ color:var(--muted) !important; -webkit-text-fill-color:var(--muted) !important; opacity:1; }
+  html.xs-dark .st-key-planner [data-testid="stFileUploaderDropzone"], html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stFileUploaderDropzone"]{ background:var(--input-bg) !important; border:1px dashed var(--input-line) !important; border-radius:12px !important; color:var(--text) !important; }
+  html.xs-dark .st-key-planner [data-testid="stFileUploaderDropzone"] button, html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stFileUploaderDropzone"] button{ background:var(--step-bg) !important; color:var(--step-fg) !important; border:1px solid var(--input-line) !important; }
+  html.xs-dark .st-key-planner [data-testid="stFileUploaderDropzone"] button *, html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stFileUploaderDropzone"] button *{ color:var(--step-fg) !important; }
+  html.xs-dark .st-key-planner [data-testid="stFileUploaderDropzone"] small, html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stFileUploaderDropzone"] small{ color:var(--muted) !important; }
+  html.xs-dark .st-key-planner [data-testid="stFileUploaderDropzone"] span, html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stFileUploaderDropzone"] span{ color:var(--muted) !important; }
+  html.xs-dark .st-key-planner [data-testid="stFileChip"], html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stFileChip"]{ background:var(--step-bg) !important; }
+  html.xs-dark .st-key-planner [data-testid="stFileChip"] div, html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stFileChip"] div{ color:var(--muted); }
+  html.xs-dark .st-key-planner [data-testid="stFileChipName"], html:not(.xs-light):not(:has(.xs-py-light)) .st-key-planner [data-testid="stFileChipName"]{ color:var(--text) !important; }
+}
