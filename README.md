@@ -2,7 +2,7 @@
 
 An interactive dashboard that shows **which health-insurance customers say yes to a vehicle-insurance cross-sell**, scores a single customer with a calibrated prediction model, and answers campaign-planning questions in plain English ("I have 5,000 calls. Who should I phone?") with an AI agent whose every figure is checked against the data.
 
-**Live app:** [ADD YOUR STREAMLIT LINK HERE] &nbsp;|&nbsp; **Built with:** Python, Streamlit, Plotly, XGBoost, scikit-learn, Gemini (free tier)
+**Live app:** https://insurance-dashboard-planner.streamlit.app/ &nbsp;|&nbsp; **Built with:** Python, Streamlit, Plotly, XGBoost, scikit-learn, Gemini (free tier)
 
 > This README is for the **`planner` branch**. The `main` branch holds the same dashboard without the Planner tab and the agent.
 
@@ -18,7 +18,7 @@ The questions this project answers:
 2. **How likely is one particular customer to buy?** A trustworthy probability, not just a yes/no flag.
 3. **Where should a limited calling budget go?** (The agentic part, see the Planner section.)
 
-## The process (from the modelling notebook)
+## The process
 
 The full workflow lives in `Insurance_model_.ipynb`. In short:
 
