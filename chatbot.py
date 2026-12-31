@@ -41,6 +41,24 @@ MODEL_NOTES = [
     "The 'likely' cut-off (about 13.0%) was picked on separate validation data using Youden's J, which balances catching real buyers against false alarms.",
 ]
 
+PROJECT_NOTES = [
+    "The problem: an insurer has 381,109 customers who already hold its health insurance and is now cross-selling vehicle insurance to them. Each sales call costs money and only 12.3% of customers say yes (46,710 of 381,109), so calling at random wastes most calls. "
+    "The project asks: who says yes, how likely is one particular customer to say yes (a trustworthy probability, not just a yes/no flag)" + (", and where should a limited calling budget go (the Planner tab)." if False else "."),
+    "How the model was built (process): 20% of customers (76,222) were set aside before any analysis and used only once at the end. Then exploratory analysis; feature engineering (two-category fields encoded by hand, other categories turned into 0/1 dummy columns, numbers scaled using training data only, "
+    "region and sales channel limited to their top 5 categories with the rest grouped as 'Others' because 50+ categories would add noise); a multicollinearity check (all VIF values below 5); and removal of statistically insignificant features one at a time by p-value (above 0.05), which dropped Vintage and one region indicator.",
+    "Models compared: (1) plain logistic regression had a ROC-AUC of about 0.846 but found no buyers at all, because with 87% non-buyers it simply predicted 'no' for everyone; (2) logistic regression with a better decision threshold (from Youden's J, instead of the usual 0.5) found about 91 of every 100 buyers, with precision 0.28; "
+    "(3) a generalised linear model gave identical results, so it was dropped; (4) XGBoost with extra weight on the minority class reached ROC-AUC about 0.855 and found about 93 of every 100 buyers, and threshold tuning added nothing on top.",
+    "Why the final model is calibrated XGBoost: because the app shows a probability, calibration matters as much as ROC-AUC. Logistic regression had better Brier score and log loss than raw XGBoost, but its calibration curve broke down at higher scores, while raw XGBoost was consistently overconfident. "
+    "Both were recalibrated with sigmoid and isotonic methods, and isotonic-calibrated XGBoost gave the best calibration curve together with the best precision/recall, ROC-AUC, Brier score and log loss, so it was chosen.",
+    "Final results on 76,222 customers the model never saw: ROC-AUC about 0.858, Brier score about 0.088, log loss about 0.268. At the model's low decision threshold (about 12-13%) it flags about 93 of every 100 real buyers, but only about 3 in 10 flagged customers actually buy (precision about 0.29, against a 12.3% base rate). "
+    "That is a deliberate trade-off: a low threshold catches nearly every buyer but also contacts many non-buyers, and a higher one saves calls but misses buyers. Results on the hold-out matched the earlier validation results, so there is no sign of overfitting.",
+    "What the data shows: customers who are not yet insured are about 22 points more likely to say yes than those already insured; customers with a damaged vehicle say yes far more often (25.0% when also not insured, versus 0.5% with no damage); older vehicles and male customers say yes more; "
+    "loyalty (days as a customer, Vintage) makes no real difference. The customers most likely to buy are also the higher-risk ones, so the current cross-sell is not as effective as it could be.",
+    "Built with: Python, Streamlit, Plotly, XGBoost and scikit-learn (the model was saved with scikit-learn 1.6.1 and that version is pinned). The dashboard is deployed on Streamlit Community Cloud from a GitHub repository" + (", as two apps from one repository: the main app, and a planner version with the Planner tab" if False else "") + ". "
+    "The AI assistant uses a free Google Gemini key kept in Streamlit secrets (never in the repository), is capped per visit and per day, and falls back to built-in answers when the free quota runs out. It was built by Nishaad Mhatre as part of a PG Diploma project.",
+    "Limits of the project: one 80/20 split and no date column, so results describe customers like these and are not a forecast; a probability is an average over similar customers, not a promise about one person; the data looks like a survey, so real calling results may differ.",
+]
+
 CHIPS = [
     ("rate", "What is the response rate?"),
     ("best", "Which groups say yes most?"),
@@ -213,6 +231,8 @@ def facts_text(f: dict) -> str:
     if tc:
         L.append("- Sales channel works the same way: only the 5 biggest channels (" + ", ".join(map(str, tc)) + ") are separate values; every other channel is grouped as 'Others', so two different 'Others' channels give the same prediction.")
     L += [f"- {x}" for x in MODEL_NOTES]
+    L.append("PROJECT BACKGROUND (use these notes for questions about the problem, the process, the models tried, the results, the findings, how it was built or deployed, or who made it):")
+    L += [f"- {x}" for x in PROJECT_NOTES]
     L.append(f"Prediction tab: a calibrated XGBoost model estimates each customer's chance of saying yes. The average customer is about "
              f"{_pct(m['base_rate'])}; a customer is flagged 'likely' at {_pct(m['threshold'])} or more.")
     return "\n".join(L)
@@ -250,6 +270,10 @@ def local_answer(topic: str, f: dict) -> str:
         return "Best sales channels in this view:\n" + "\n".join(f"- **{a}**: {_pct(r)} ({n:,} customers)" for a, n, r in f["channels"][:5])
     if topic == "region":
         return "Best regions in this view:\n" + "\n".join(f"- **{a}**: {_pct(r)} ({n:,} customers)" for a, n, r in f["regions"][:5])
+    if topic == "project":
+        return ("This dashboard studies an insurer's **381,109 health-insurance customers** who were offered **vehicle insurance**; only **12.3%** said yes, so calling at random wastes most calls. "
+                "The goal: see who says yes and estimate how likely any one customer is to buy. After comparing logistic regression and XGBoost, and checking how trustworthy the percentages are, the final model is an **isotonic-calibrated XGBoost** with a ROC-AUC of about **0.858** on 76,222 customers it never saw. "
+                "The biggest patterns: customers with a damaged vehicle who are not yet insured say yes about **25%** of the time, against **0.5%** with no damage, and loyalty makes no difference. It is deployed on Streamlit Community Cloud and was built by Nishaad Mhatre.")
     m = f["model"]
     return (f"The Predict tab uses a calibrated XGBoost model. It reads one customer's details and returns the **chance they say yes**; "
             f"if it shows 35%, roughly 35 in 100 similar customers would be expected to say yes (an estimate, not a promise). "
@@ -260,7 +284,7 @@ def local_answer(topic: str, f: dict) -> str:
 
 def keyword_topic(q: str) -> str | None:
     q = q.lower()
-    for words, topic in ((("this tab", "current tab", "the charts", "the graphs", "this page", "summar"), "tab"), (("channel",), "channel"), (("region",), "region"), (("predict", "model", "probab", "xgboost", "work"), "model"),
+    for words, topic in ((("problem statement", "the problem", "about the project", "about this project", "this project", "the project", "how was this built", "how did you build", "how was the model built", "the process", "which models", "models did", "why xgboost", "why this model", "logistic", "notebook", "deploy", "hosted", "built with", "tech stack", "who built", "who made", "who created", "who is behind", "final result", "key finding", "main finding"), "project"), (("this tab", "current tab", "the charts", "the graphs", "this page", "summar"), "tab"), (("channel",), "channel"), (("region",), "region"), (("predict", "model", "probab", "xgboost", "work"), "model"),
                          (("target", "focus", "priorit", "who should"), "target"), (("best", "most", "highest", "segment", "group", "respond"), "best"),
                          (("rate", "response", "percent", "how many", "overall", "average"), "rate")):
         if any(w in q for w in words):
@@ -295,6 +319,7 @@ HOW TO USE IT
 - Four tabs under the title: Overview (key numbers, loyalty, untapped market, vehicle age, insurance history x vehicle damage), Customer Insights (age, men vs women, annual premium), Channels & Regions (top 10 sales channels and regions), Predict Purchase (score one customer).
 - Sidebar filters: gender, age, vehicle age, vehicle damage, previously insured, annual premium, region, sales channel, plus a "Reset filters" button. They apply to the first three tabs, not to Predict Purchase. On a phone, open the sidebar with the » button at the top-left; on a laptop it can be collapsed.
 - The visitor can also tell this chat what to show, for example "show females under 30 with damaged vehicles", and it sets the filters.
+- Questions about the project itself (the problem it solves, how the model was built, which models were tried, the results, the findings, how it was deployed, who built it) are in scope: answer them from the 'PROJECT BACKGROUND' notes in the facts, in 120 words at most.
 - Tap the arrow on a KPI card to flip it for a short explanation. Top-right: the sun/moon switch changes light/dark mode and "Export filtered data (CSV)" downloads the current view. In Predict Purchase, pick an example customer or set the values, then press Predict.
 
 THREE DIFFERENT NUMBERS (never mix them up)
