@@ -2,7 +2,7 @@
 
 An interactive dashboard that shows **which health-insurance customers say yes to a vehicle-insurance cross-sell**, and scores any single customer with a calibrated prediction model.
 
-**Live app:** [ADD YOUR STREAMLIT LINK HERE] &nbsp;|&nbsp; **Built with:** Python, Streamlit, Plotly, XGBoost, scikit-learn, Gemini (free tier, chatbot only)
+**Live app:** https://insurance-dashboard-insights.streamlit.app/  &nbsp;|&nbsp; **Built with:** Python, Streamlit, Plotly, XGBoost, scikit-learn, Gemini (free tier, chatbot only)
 
 ---
 
@@ -16,7 +16,7 @@ The questions this project answers:
 2. **How likely is one particular customer to buy?** A trustworthy probability, not just a yes/no flag.
 3. **Where should a limited calling budget go?** (The agentic part, see the Planner section.)
 
-## The process (from the modelling notebook)
+## The process
 
 The full workflow lives in `Insurance_model_.ipynb`. In short:
 
